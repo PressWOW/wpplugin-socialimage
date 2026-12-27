@@ -1,0 +1,63 @@
+/**
+ * Sidebar Panel styles.
+ */
+
+.pwsocimg-sidebar__preview-header {
+	display: flex;
+	align-items: center;
+	gap: var(--wpds-dimension-gap-xs);
+	margin-bottom: var(--wpds-dimension-gap-xs);
+	font-size: 12px;
+}
+
+.pwsocimg-sidebar__regenerate.components-button {
+	padding: 0;
+	min-width: 20px;
+	height: 20px;
+	color: var(--wpds-color-foreground-content-neutral-weak);
+
+	svg {
+		width: 16px;
+		height: 16px;
+	}
+
+	&:hover {
+		color: var(--wpds-color-foreground-content-neutral);
+	}
+}
+
+.pwsocimg-sidebar__preview-image {
+	width: 100%;
+	height: auto;
+	border-radius: var(--wpds-border-radius-md);
+	border: 1px solid var(--wpds-color-stroke-surface-neutral);
+	cursor: pointer;
+	display: block;
+}
+
+.pwsocimg-sidebar__no-image {
+	color: var(--wpds-color-foreground-content-neutral-weak);
+	font-size: 12px;
+	font-style: italic;
+	margin-top: 8px;
+}
+
+.pwsocimg-sidebar__generate {
+	margin-top: 8px;
+}
+
+.pwsocimg-sidebar__headline-row {
+	display: flex;
+	align-items: flex-start;
+	gap: 6px;
+
+	.pwsocimg-sidebar__headline-input {
+		flex: 1 1 auto;
+		min-width: 0;
+	}
+
+	.pwsocimg-sidebar__ai-button {
+		flex: 0 0 auto;
+		margin-top: 26px; /* align 32px button vertically with 40px WP 7.2 input */
+	}
+}

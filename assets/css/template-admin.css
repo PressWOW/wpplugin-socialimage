@@ -1,0 +1,121 @@
+.pwsocimg-tab-content {
+	background: var(--wpds-color-background-surface-neutral-strong);
+	padding: 15px 20px 20px;
+	border: 1px solid var(--wpds-color-stroke-surface-neutral);
+	border-top: none;
+	border-radius: 0 0 var(--wpds-border-radius-md) var(--wpds-border-radius-md);
+}
+
+.pwsocimg-tab-header {
+	display: flex;
+	align-items: center;
+	gap: var(--wpds-dimension-gap-sm);
+	margin-bottom: var(--wpds-dimension-gap-md);
+}
+
+.pwsocimg-tab-content h2.wp-heading-inline {
+	margin: 0;
+	padding-top: 0;
+	display: inline-block;
+}
+
+.pwsocimg-tab-header .page-title-action {
+	position: static;
+	top: auto;
+	margin: 0;
+}
+
+.pwsocimg-regen-empty {
+	color: var(--wpds-color-foreground-content-neutral-weak);
+	font-style: italic;
+	margin: 0;
+}
+
+.pwsocimg-regen-label {
+	display: block;
+	margin-bottom: 6px;
+}
+
+.pwsocimg-regen-count {
+	color: var(--wpds-color-foreground-content-neutral-weak);
+}
+
+.pwsocimg-regen-actions {
+	margin-top: 16px;
+}
+
+.pwsocimg-regen-progress {
+	display: none;
+	margin-top: 16px;
+	max-width: 500px;
+}
+
+.pwsocimg-regen-progress.is-visible {
+	display: block;
+}
+
+.pwsocimg-regen-progress-track {
+	background: var(--wpds-color-background-surface-neutral-weak);
+	border: 1px solid var(--wpds-color-stroke-surface-neutral);
+	border-radius: var(--wpds-border-radius-md);
+	overflow: hidden;
+}
+
+.pwsocimg-regen-progress-bar {
+	background: var(--wp-admin-theme-color, #3858e9);
+	height: 24px;
+	width: 0%;
+	transition: width 0.3s;
+}
+
+.pwsocimg-regen-progress-status {
+	margin-top: 8px;
+}
+
+.pwsocimg-regen-log {
+	display: none;
+	margin-top: 16px;
+}
+
+.pwsocimg-regen-log.is-visible {
+	display: block;
+}
+
+.pwsocimg-regen-col-post,
+.pwsocimg-regen-col-details {
+	width: 40%;
+}
+
+.pwsocimg-regen-col-status {
+	width: 20%;
+}
+
+.pwsocimg-regen-links {
+	color: var(--wpds-color-foreground-content-neutral-weak);
+}
+
+.pwsocimg-regen-status {
+	font-weight: 600;
+	color: var(--wpds-color-foreground-content-neutral-weak);
+}
+
+.pwsocimg-regen-status--generated {
+	color: #00a32a;
+}
+
+.pwsocimg-regen-status--skipped {
+	color: #dba617;
+}
+
+.pwsocimg-regen-status--error {
+	color: #d63638;
+}
+
+.pwsocimg-regen-done {
+	display: none;
+	margin-top: 12px;
+}
+
+.pwsocimg-regen-done.is-visible {
+	display: block;
+}

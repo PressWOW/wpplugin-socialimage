@@ -1,0 +1,101 @@
+.pwsocimg-settings .pwsocimg-tab-content {
+	background: var(--wpds-color-background-surface-neutral-strong);
+	border: 1px solid var(--wpds-color-stroke-surface-neutral);
+	border-top: 0;
+	border-radius: 0 0 var(--wpds-border-radius-md) var(--wpds-border-radius-md);
+	padding: 15px 20px 20px;
+}
+
+.pwsocimg-settings h3 {
+	margin-top: 24px;
+}
+
+.pwsocimg-settings-table {
+	max-width: 900px;
+}
+
+.pwsocimg-settings-table thead th,
+.pwsocimg-settings-table tbody td {
+	vertical-align: middle;
+}
+
+.pwsocimg-settings-table thead th.pwsocimg-settings-table__check-col,
+.pwsocimg-settings-table tbody td.pwsocimg-settings-table__check-col {
+	text-align: center;
+	width: 150px;
+}
+
+.pwsocimg-settings-table tbody td input[type="checkbox"] {
+	margin: 0;
+	vertical-align: middle;
+}
+
+.pwsocimg-settings-table select {
+	min-width: 240px;
+	vertical-align: middle;
+}
+
+.pwsocimg-post-type-row.is-inactive td:first-child {
+	color: var(--wpds-color-foreground-content-neutral-weak);
+}
+
+.pwsocimg-field-suffix {
+	margin-left: 4px;
+}
+
+.pwsocimg-font-families {
+	margin-top: 12px;
+	max-width: 980px;
+}
+
+.pwsocimg-font-family {
+	background: var(--wpds-color-background-surface-neutral-weak);
+	border: 1px solid var(--wpds-color-stroke-surface-neutral);
+	border-radius: var(--wpds-border-radius-md);
+	margin-bottom: 12px;
+	padding: 12px;
+}
+
+.pwsocimg-font-family__header {
+	align-items: center;
+	display: flex;
+	gap: 12px;
+	justify-content: space-between;
+	margin-bottom: 12px;
+}
+
+.pwsocimg-font-family__header label span {
+	display: inline-block;
+	font-weight: 600;
+	margin-right: 8px;
+}
+
+.pwsocimg-font-variants td,
+.pwsocimg-font-variants th {
+	vertical-align: middle;
+}
+
+.pwsocimg-font-file-row {
+	display: flex;
+	align-items: center;
+	gap: var(--wpds-dimension-gap-sm);
+}
+
+.pwsocimg-font-file {
+	flex: 1 1 auto;
+	min-width: 0;
+	margin-right: 0;
+	max-width: 100%;
+}
+
+@media (max-width: 782px) {
+
+	.pwsocimg-font-family__header {
+		align-items: flex-start;
+		display: block;
+	}
+
+	.pwsocimg-font-family__header .button-link {
+		margin-top: 8px;
+	}
+}

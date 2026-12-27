@@ -1,0 +1,20 @@
+parameters:
+	level: 6
+	phpVersion: 80500
+	tmpDir: .phpstan-cache
+	treatPhpDocTypesAsCertain: false
+	paths:
+		- presswow-socialimage.php
+		- uninstall.php
+		- src
+	scanFiles:
+		- vendor/php-stubs/wordpress-stubs/wordpress-stubs.php
+		- qa/phpstan-stubs/plugin-constants.stub
+	excludePaths:
+		analyse:
+			- vendor
+			- node_modules (?)
+			- build (?)
+			- bin
+			- .worktrees (?)
+			- .claude/worktrees (?)

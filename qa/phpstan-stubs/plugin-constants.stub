@@ -1,0 +1,9 @@
+<?php
+
+define( 'PWSOCIMG_VERSION', '2.13.0' );
+define( 'PWSOCIMG_FILE', __FILE__ );
+define( 'PWSOCIMG_PATH', __DIR__ . '/../' );
+define( 'PWSOCIMG_URL', 'https://example.com/wp-content/plugins/presswow-socialimage/' );
+define( 'PWSOCIMG_BASENAME', 'presswow-socialimage/presswow-socialimage.php' );
+define( 'ABSPATH', __DIR__ . '/../../../../../' );
+define( 'WP_CONTENT_DIR', ABSPATH . 'wp-content' );
