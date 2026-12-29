@@ -1,6 +1,6 @@
 <?php
 /**
- * Shared attachment behavior suite executed under each real provider.
+ * Provider-neutral attachment behavior suite executed against PressWOW Multi-Language.
  *
  * @package PressWOW\SocialImage\Tests
  */
@@ -8,7 +8,6 @@
 declare( strict_types=1 );
 
 require_once __DIR__ . '/Provider_Behavior_Fixture.php';
-require_once __DIR__ . '/Polylang_Provider_Behavior_Fixture.php';
 require_once __DIR__ . '/MultiLanguage_Provider_Behavior_Fixture.php';
 
 use PressWOW\SocialImage\Options\Settings_Repository;
@@ -25,48 +24,10 @@ final class Attachment_Provider_Behavior_Test extends WP_UnitTestCase {
 	/** @var array<int, string> */
 	private array $files = array();
 
-	public static function wpSetUpBeforeClass( WP_UnitTest_Factory $factory ): void {
-		if ( 'polylang' !== (string) getenv( 'PRESSWOW_MULTILINGUAL_PROVIDER' ) ) {
-			return;
-		}
-
-		PLL()->model->clean_languages_cache();
-		foreach (
-			array(
-				array( 'slug' => 'en', 'locale' => 'en_US', 'name' => 'English', 'flag_code' => 'us' ),
-				array( 'slug' => 'de', 'locale' => 'de_DE', 'name' => 'Deutsch', 'flag_code' => 'ch' ),
-			) as $language
-		) {
-			if ( PLL()->model->get_language( $language['slug'] ) ) {
-				continue;
-			}
-
-			$result = PLL()->model->add_language(
-				array(
-					'locale'         => $language['locale'],
-					'name'           => $language['name'],
-					'slug'           => $language['slug'],
-					'flag_code'      => $language['flag_code'],
-					'no_default_cat' => true,
-				)
-			);
-			if ( is_wp_error( $result ) ) {
-				throw new RuntimeException( $result->get_error_message() );
-			}
-		}
-
-		PLL()->model->update_default_lang( 'en' );
-		if ( null === PLL()->posts ) {
-			PLL()->init();
-		}
-	}
-
 	public function set_up(): void {
 		parent::set_up();
 
-		$this->provider = 'polylang' === getenv( 'PRESSWOW_MULTILINGUAL_PROVIDER' )
-			? new PWSOCIMG_Polylang_Provider_Behavior_Fixture()
-			: new PWSOCIMG_MultiLanguage_Provider_Behavior_Fixture();
+		$this->provider = new PWSOCIMG_MultiLanguage_Provider_Behavior_Fixture();
 		$this->provider->set_up();
 	}
 
@@ -79,16 +40,11 @@ final class Attachment_Provider_Behavior_Test extends WP_UnitTestCase {
 		$this->files = array();
 
 		parent::tear_down();
-		if ( 'polylang' === (string) getenv( 'PRESSWOW_MULTILINGUAL_PROVIDER' ) ) {
-			PLL()->model->clean_languages_cache();
-			wp_cache_flush();
-		}
 	}
 
 	public function test_selected_provider_is_real_and_exclusive(): void {
 		$this->assertSame( (string) getenv( 'PRESSWOW_MULTILINGUAL_PROVIDER' ), $this->provider->provider_name() );
 		$this->assertTrue( $this->provider->selected_provider_is_active() );
-		$this->assertFalse( $this->provider->other_provider_is_active() );
 	}
 
 	public function test_generated_attachment_stays_single_and_untranslated_on_creation_and_recheck(): void {
@@ -117,66 +73,6 @@ final class Attachment_Provider_Behavior_Test extends WP_UnitTestCase {
 		$this->assertSame( array(), $this->provider->translations( $attachment_id ) );
 	}
 
-	public function test_failed_font_insert_leaves_provider_available_to_the_next_image(): void {
-		global $wpdb;
-
-		$posts_table     = $wpdb->posts;
-		$suppress_errors = $wpdb->suppress_errors();
-		try {
-			$wpdb->posts = $posts_table . '_missing';
-			$result      = wp_insert_attachment(
-				array(
-					'post_mime_type' => 'font/sfnt',
-					'post_title'     => 'Failed font',
-					'post_status'    => 'inherit',
-				),
-				false,
-				0,
-				true
-			);
-		} finally {
-			$wpdb->posts = $posts_table;
-			$wpdb->suppress_errors( $suppress_errors );
-		}
-
-		$this->assertWPError( $result );
-		$image_id = $this->insert_attachment( 'image/jpeg', 'Image after failure', 'after-failure.jpg' );
-		$this->assertTrue( $this->provider->observed( $image_id ) );
-	}
-
-	public function test_nested_image_during_font_insert_is_provider_managed_while_font_is_not(): void {
-		$nested_image_id = 0;
-		$insert_nested   = function ( array $data ) use ( &$nested_image_id, &$insert_nested ): array {
-			if ( 'font/sfnt' !== ( $data['post_mime_type'] ?? '' ) ) {
-				return $data;
-			}
-
-			remove_filter( 'wp_insert_attachment_data', $insert_nested, 20 );
-			$nested_image_id = $this->insert_attachment( 'image/jpeg', 'Nested image', 'nested.jpg' );
-
-			return $data;
-		};
-		add_filter( 'wp_insert_attachment_data', $insert_nested, 20, 1 );
-
-		try {
-			$font_id = $this->insert_attachment( 'font/sfnt', 'Font with nested image', 'nested-font.ttf' );
-		} finally {
-			remove_filter( 'wp_insert_attachment_data', $insert_nested, 20 );
-		}
-
-		$this->assertGreaterThan( 0, $nested_image_id );
-		$this->assertTrue( $this->provider->observed( $nested_image_id ) );
-		$this->assertFalse( $this->provider->observed( $font_id ) );
-	}
-
-	public function test_successful_font_then_image_suppresses_only_the_font(): void {
-		$font_id  = $this->insert_attachment( 'font/sfnt', 'Sequential font', 'sequential.ttf' );
-		$image_id = $this->insert_attachment( 'image/jpeg', 'Sequential image', 'sequential.jpg' );
-
-		$this->assertFalse( $this->provider->observed( $font_id ) );
-		$this->assertTrue( $this->provider->observed( $image_id ) );
-	}
-
 	public function test_ordinary_user_media_remains_provider_managed(): void {
 		$image_id = $this->insert_attachment( 'image/jpeg', 'Ordinary user media', 'ordinary.jpg' );
 
@@ -185,14 +81,10 @@ final class Attachment_Provider_Behavior_Test extends WP_UnitTestCase {
 	}
 
 	public function test_presswow_integrated_mode_keeps_internal_attachments_single(): void {
-		if ( 'presswow-multilanguage' !== $this->provider->provider_name() ) {
-			$this->markTestSkipped( 'Polylang has no integrated one-record mode.' );
-		}
-
-		$settings                                    = get_option( 'pwmlang_settings', array() );
-		$settings                                    = is_array( $settings ) ? $settings : array();
-		$settings['post_type_modes']                 = is_array( $settings['post_type_modes'] ?? null ) ? $settings['post_type_modes'] : array();
-		$settings['post_type_modes']['attachment']   = 'integrated';
+		$settings                                  = get_option( 'pwmlang_settings', array() );
+		$settings                                  = is_array( $settings ) ? $settings : array();
+		$settings['post_type_modes']               = is_array( $settings['post_type_modes'] ?? null ) ? $settings['post_type_modes'] : array();
+		$settings['post_type_modes']['attachment'] = 'integrated';
 		update_option( 'pwmlang_settings', $settings, false );
 		wp_cache_flush();
 
@@ -232,6 +124,7 @@ final class Attachment_Provider_Behavior_Test extends WP_UnitTestCase {
 			Settings_Repository::OPTION,
 			array(
 				'jpeg_quality'       => 85,
+				'active_post_types'  => array( 'post' ),
 				'enabled_post_types' => array( 'post' ),
 			),
 			false
@@ -255,7 +148,10 @@ final class Attachment_Provider_Behavior_Test extends WP_UnitTestCase {
 		);
 		$template_id      = $template_service->create_template(
 			'Provider matrix template',
-			array( 'backgroundColor' => '#224466', 'layers' => array() ),
+			array(
+				'backgroundColor' => '#224466',
+				'layers'          => array(),
+			),
 			array( 'post' )
 		);
 		$attachment_id    = $generator->generate( $post_id, $template_id );

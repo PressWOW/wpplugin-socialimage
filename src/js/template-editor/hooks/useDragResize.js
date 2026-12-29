@@ -4,150 +4,101 @@
  * @package
  */
 
-import { useState, useCallback, useEffect } from '@wordpress/element';
+import { useState, useCallback, useEffect, useRef } from '@wordpress/element';
+import { CANVAS_WIDTH, CANVAS_HEIGHT } from '../utils';
 
-const CANVAS_WIDTH = 1200;
-const CANVAS_HEIGHT = 630;
+const clamp = ( value, min, max ) => Math.max( min, Math.min( max, value ) );
 
-/**
- * Hook to handle drag and resize of textboxes.
- *
- * @param {Object}                          textbox           Current textbox state.
- * @param {number}                          scale             Canvas scale factor.
- * @param {(...args: unknown[]) => unknown} onUpdate          Callback to update textbox position/size.
- * @param {Object}                          root0             Options.
- * @param {?number}                         root0.aspectRatio Aspect ratio to preserve while resizing.
- * @return {Object} Event handlers and interaction state.
- */
 export default function useDragResize(
 	textbox,
 	scale,
 	onUpdate,
 	{ aspectRatio = null } = {}
 ) {
-	const [ dragging, setDragging ] = useState( false );
-	const [ resizing, setResizing ] = useState( false );
-	const [ startPos, setStartPos ] = useState( { x: 0, y: 0 } );
-	const [ startBox, setStartBox ] = useState( {
-		x: 0,
-		y: 0,
-		width: 0,
-		height: 0,
-	} );
+	const [ mode, setMode ] = useState( null );
+	const boxRef = useRef( textbox );
+	const onUpdateRef = useRef( onUpdate );
+	const startRef = useRef( null );
+	boxRef.current = textbox;
+	onUpdateRef.current = onUpdate;
+
+	const begin = useCallback( ( nextMode, e ) => {
+		e.stopPropagation();
+		e.preventDefault();
+		const { x, y, width, height } = boxRef.current;
+		startRef.current = {
+			clientX: e.clientX,
+			clientY: e.clientY,
+			x,
+			y,
+			width,
+			height,
+		};
+		setMode( nextMode );
+	}, [] );
 
 	const handleMouseDown = useCallback(
-		( e ) => {
-			e.stopPropagation();
-			e.preventDefault();
-
-			setDragging( true );
-			setStartPos( { x: e.clientX, y: e.clientY } );
-			setStartBox( {
-				x: textbox.x,
-				y: textbox.y,
-				width: textbox.width,
-				height: textbox.height,
-			} );
-		},
-		[ textbox ]
+		( e ) => begin( 'drag', e ),
+		[ begin ]
 	);
-
 	const handleResizeDown = useCallback(
-		( e ) => {
-			e.stopPropagation();
-			e.preventDefault();
-
-			setResizing( true );
-			setStartPos( { x: e.clientX, y: e.clientY } );
-			setStartBox( {
-				x: textbox.x,
-				y: textbox.y,
-				width: textbox.width,
-				height: textbox.height,
-			} );
-		},
-		[ textbox ]
+		( e ) => begin( 'resize', e ),
+		[ begin ]
 	);
 
 	useEffect( () => {
-		if ( ! dragging && ! resizing ) {
+		if ( ! mode || ! startRef.current ) {
 			return;
 		}
 
-		const handleMouseMove = ( e ) => {
-			const dx = ( e.clientX - startPos.x ) / scale;
-			const dy = ( e.clientY - startPos.y ) / scale;
+		const onMove = ( e ) => {
+			const s = startRef.current;
+			const dx = ( e.clientX - s.clientX ) / scale;
+			const dy = ( e.clientY - s.clientY ) / scale;
 
-			if ( dragging ) {
-				const newX = Math.max(
-					0,
-					Math.min( CANVAS_WIDTH - startBox.width, startBox.x + dx )
-				);
-				const newY = Math.max(
-					0,
-					Math.min( CANVAS_HEIGHT - startBox.height, startBox.y + dy )
-				);
-				onUpdate( { x: Math.round( newX ), y: Math.round( newY ) } );
-			}
-
-			if ( resizing ) {
-				let newWidth = Math.max(
-					50,
-					Math.min( CANVAS_WIDTH - startBox.x, startBox.width + dx )
-				);
-				let newHeight;
-
-				if ( aspectRatio ) {
-					newHeight = newWidth / aspectRatio;
-					// Clamp height to canvas and recalculate width if needed.
-					if ( newHeight > CANVAS_HEIGHT - startBox.y ) {
-						newHeight = CANVAS_HEIGHT - startBox.y;
-						newWidth = newHeight * aspectRatio;
-					}
-					newHeight = Math.max( 20, newHeight );
-				} else {
-					newHeight = Math.max(
-						20,
-						Math.min(
-							CANVAS_HEIGHT - startBox.y,
-							startBox.height + dy
-						)
-					);
-				}
-
-				onUpdate( {
-					width: Math.round( newWidth ),
-					height: Math.round( newHeight ),
+			if ( 'drag' === mode ) {
+				onUpdateRef.current( {
+					x: Math.round(
+						clamp( s.x + dx, 0, CANVAS_WIDTH - s.width )
+					),
+					y: Math.round(
+						clamp( s.y + dy, 0, CANVAS_HEIGHT - s.height )
+					),
 				} );
+				return;
 			}
+
+			const maxW = CANVAS_WIDTH - s.x;
+			const maxH = CANVAS_HEIGHT - s.y;
+			let width = clamp( s.width + dx, 50, maxW );
+			let height = aspectRatio
+				? width / aspectRatio
+				: clamp( s.height + dy, 20, maxH );
+
+			if ( aspectRatio && height > maxH ) {
+				height = maxH;
+				width = height * aspectRatio;
+			}
+
+			onUpdateRef.current( {
+				width: Math.round( width ),
+				height: Math.round( Math.max( 20, height ) ),
+			} );
 		};
 
-		const handleMouseUp = () => {
-			setDragging( false );
-			setResizing( false );
-		};
-
-		document.addEventListener( 'mousemove', handleMouseMove );
-		document.addEventListener( 'mouseup', handleMouseUp );
-
+		const onUp = () => setMode( null );
+		document.addEventListener( 'mousemove', onMove );
+		document.addEventListener( 'mouseup', onUp );
 		return () => {
-			document.removeEventListener( 'mousemove', handleMouseMove );
-			document.removeEventListener( 'mouseup', handleMouseUp );
+			document.removeEventListener( 'mousemove', onMove );
+			document.removeEventListener( 'mouseup', onUp );
 		};
-	}, [
-		dragging,
-		resizing,
-		startPos,
-		startBox,
-		scale,
-		onUpdate,
-		aspectRatio,
-	] );
+	}, [ mode, scale, aspectRatio ] );
 
 	return {
 		handleMouseDown,
 		handleResizeDown,
-		isDragging: dragging,
-		isResizing: resizing,
+		isDragging: 'drag' === mode,
+		isResizing: 'resize' === mode,
 	};
 }

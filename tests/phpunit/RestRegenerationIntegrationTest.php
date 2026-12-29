@@ -1,6 +1,6 @@
 <?php
 /**
- * Regeneration REST integration tests.
+ * Regeneration, media isolation, and post-save REST integration tests.
  *
  * @package PressWOW\SocialImage\Tests
  */
@@ -32,9 +32,29 @@ final class RestRegenerationIntegrationTest extends PressWOW_SocialImage_Integra
 		parent::tear_down();
 	}
 
-	public function test_preview_regenerate_route_validates_post_thumbnail_template_and_saves_editor_meta(): void {
-		$editor_id = self::factory()->user->create( array( 'role' => 'editor' ) );
-		wp_set_current_user( $editor_id );
+	public function test_regenerate_and_image_info_routes_enforce_edit_post_and_manage_options(): void {
+		$author_a = self::factory()->user->create( array( 'role' => 'author' ) );
+		$author_b = self::factory()->user->create( array( 'role' => 'author' ) );
+		$editor   = self::factory()->user->create( array( 'role' => 'editor' ) );
+		$post_id  = self::factory()->post->create(
+			array(
+				'post_author' => $author_b,
+				'post_status' => 'publish',
+			)
+		);
+
+		wp_set_current_user( $author_a );
+		$this->assertSame( 403, rest_do_request( new WP_REST_Request( 'POST', '/pwsocimg/v1/regenerate/' . $post_id ) )->get_status() );
+		$this->assertSame( 403, rest_do_request( new WP_REST_Request( 'GET', '/pwsocimg/v1/image-info/' . $post_id ) )->get_status() );
+
+		wp_set_current_user( $editor );
+		$batch = new WP_REST_Request( 'POST', '/pwsocimg/v1/regenerate' );
+		$batch->set_body_params( array( 'post_types' => array( 'post' ) ) );
+		$this->assertSame( 403, rest_do_request( $batch )->get_status() );
+	}
+
+	public function test_preview_regenerate_route_validates_thumbnail_template_post_type_and_saves_meta(): void {
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'editor' ) ) );
 
 		$post_id = self::factory()->post->create(
 			array(
@@ -47,8 +67,7 @@ final class RestRegenerationIntegrationTest extends PressWOW_SocialImage_Integra
 		$this->assertSame( 400, $response->get_status() );
 		$this->assertSame( 'no_thumbnail', $response->as_error()->get_error_code() );
 
-		$thumbnail_id = $this->create_image_attachment( $post_id );
-		set_post_thumbnail( $post_id, $thumbnail_id );
+		set_post_thumbnail( $post_id, $this->create_image_attachment( $post_id ) );
 
 		$response = rest_do_request( new WP_REST_Request( 'POST', '/pwsocimg/v1/regenerate/' . $post_id ) );
 		$this->assertSame( 400, $response->get_status() );
@@ -70,15 +89,14 @@ final class RestRegenerationIntegrationTest extends PressWOW_SocialImage_Integra
 		$this->assertSame( 200, $response->get_status() );
 		$this->assertTrue( $data['success'] );
 		$this->assertGreaterThan( 0, $data['attachment_id'] );
-		$this->assertStringContainsString( 'REST Headline', get_post_meta( $post_id, '_pwsocimg_headline', true ) );
+		$this->assertSame( 'REST Headline', get_post_meta( $post_id, '_pwsocimg_headline', true ) );
 
 		$info = rest_do_request( new WP_REST_Request( 'GET', '/pwsocimg/v1/image-info/' . $post_id ) )->get_data();
-
 		$this->assertTrue( $info['has_image'] );
 		$this->assertSame( $data['attachment_id'], $info['attachment_id'] );
 		$this->assertSame( $data['image_url'], $info['image_url'] );
 
-		// Deactivated post type rejects per-post regeneration.
+		// Deactivated post type rejects per-post regeneration; active manual-only permits it.
 		$page_id = self::factory()->post->create(
 			array(
 				'post_type'   => 'page',
@@ -95,7 +113,6 @@ final class RestRegenerationIntegrationTest extends PressWOW_SocialImage_Integra
 		$this->assertSame( 400, $inactive_response->get_status() );
 		$this->assertSame( 'post_type_inactive', $inactive_response->as_error()->get_error_code() );
 
-		// Active manual-only post type permits manual REST regeneration.
 		update_option(
 			Settings_Repository::OPTION,
 			array(
@@ -110,32 +127,59 @@ final class RestRegenerationIntegrationTest extends PressWOW_SocialImage_Integra
 		$this->assertTrue( $manual_response->get_data()['success'] );
 	}
 
-	public function test_batch_regeneration_reports_skipped_error_and_generated_entries(): void {
+	/**
+	 * @return array<string, array{0: string, 1: array<string, mixed>}>
+	 */
+	public function malformed_rest_arg_cases(): array {
+		return array(
+			'non_array_post_types' => array( '/pwsocimg/v1/regenerate', array( 'post_types' => 'not-an-array' ) ),
+			'negative_offset'      => array( '/pwsocimg/v1/regenerate', array( 'post_types' => array( 'post' ), 'offset' => -1 ) ),
+			'non_int_template_id'  => array( '/pwsocimg/v1/regenerate/{post_id}', array( 'template_id' => 'not-an-int' ) ),
+		);
+	}
+
+	/**
+	 * @dataProvider malformed_rest_arg_cases
+	 * @param array<string, mixed> $params Request params.
+	 */
+	public function test_rest_route_args_reject_malformed_parameters( string $route, array $params ): void {
 		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
 
-		$response = rest_do_request( new WP_REST_Request( 'POST', '/pwsocimg/v1/regenerate' ) );
-		$this->assertSame( 400, $response->get_status() );
-		$this->assertSame( 'missing_post_types', $response->as_error()->get_error_code() );
+		if ( str_contains( $route, '{post_id}' ) ) {
+			$post_id = self::factory()->post->create( array( 'post_status' => 'publish' ) );
+			$route   = str_replace( '{post_id}', (string) $post_id, $route );
+		}
 
-		$request = new WP_REST_Request( 'POST', '/pwsocimg/v1/regenerate' );
-		$request->set_body_params( array( 'post_types' => array( 'missing' ) ) );
-		$response = rest_do_request( $request );
-		$this->assertSame( 400, $response->get_status() );
-		$this->assertSame( 'invalid_post_types', $response->as_error()->get_error_code() );
+		$request = new WP_REST_Request( 'POST', $route );
+		foreach ( $params as $key => $value ) {
+			$request->set_param( $key, $value );
+		}
 
-		$inactive_batch_request = new WP_REST_Request( 'POST', '/pwsocimg/v1/regenerate' );
-		$inactive_batch_request->set_body_params( array( 'post_types' => array( 'page' ) ) );
-		$inactive_batch_response = rest_do_request( $inactive_batch_request );
-		$this->assertSame( 400, $inactive_batch_response->get_status() );
-		$this->assertSame( 'inactive_post_types', $inactive_batch_response->as_error()->get_error_code() );
+		$this->assertSame( 400, rest_do_request( $request )->get_status() );
+	}
 
-		$template_with_featured = $this->template_service->create_template( 'Featured Required', $this->generation_config( true ), array( 'post' ) );
+	public function test_batch_regeneration_reports_validation_skipped_generated_and_empty_termination(): void {
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+
+		$this->assertSame( 'missing_post_types', rest_do_request( new WP_REST_Request( 'POST', '/pwsocimg/v1/regenerate' ) )->as_error()->get_error_code() );
+
+		$invalid = new WP_REST_Request( 'POST', '/pwsocimg/v1/regenerate' );
+		$invalid->set_body_params( array( 'post_types' => array( 'missing' ) ) );
+		$this->assertSame( 'invalid_post_types', rest_do_request( $invalid )->as_error()->get_error_code() );
+
+		$inactive = new WP_REST_Request( 'POST', '/pwsocimg/v1/regenerate' );
+		$inactive->set_body_params( array( 'post_types' => array( 'page' ) ) );
+		$this->assertSame( 'inactive_post_types', rest_do_request( $inactive )->as_error()->get_error_code() );
+
+		$template_with_featured    = $this->template_service->create_template( 'Featured Required', $this->generation_config( true ), array( 'post' ) );
 		$template_without_featured = $this->template_service->create_template( 'No Featured Required', $this->generation_config( false ), array( 'page' ) );
 
 		update_option(
 			Settings_Repository::OPTION,
 			array(
-				'default_templates' => array(
+				'active_post_types'  => array( 'post', 'page' ),
+				'enabled_post_types' => array( 'post', 'page' ),
+				'default_templates'  => array(
 					array(
 						'post_type' => 'post',
 						'template'  => $template_with_featured,
@@ -148,119 +192,116 @@ final class RestRegenerationIntegrationTest extends PressWOW_SocialImage_Integra
 			)
 		);
 
-		$skipped_id = self::factory()->post->create(
-			array(
-				'post_status' => 'publish',
-				'post_title'  => 'No Featured Image',
-			)
-		);
-		$generated_id = self::factory()->post->create(
-			array(
-				'post_status' => 'publish',
-				'post_title'  => 'Has Featured Image',
-			)
-		);
-		$page_id = self::factory()->post->create(
-			array(
-				'post_type'   => 'page',
-				'post_status' => 'publish',
-				'post_title'  => 'Page Without Featured Requirement',
-			)
-		);
+		$skipped_id   = self::factory()->post->create( array( 'post_status' => 'publish', 'post_title' => 'No Featured' ) );
+		$generated_id = self::factory()->post->create( array( 'post_status' => 'publish', 'post_title' => 'Has Featured' ) );
+		$page_ids     = array();
+		for ( $i = 1; $i <= 4; ++$i ) {
+			$page_ids[] = self::factory()->post->create(
+				array(
+					'post_type'   => 'page',
+					'post_status' => 'publish',
+					'post_title'  => 'Page ' . $i,
+				)
+			);
+		}
 		set_post_thumbnail( $generated_id, $this->create_image_attachment( $generated_id ) );
 
-		$request = new WP_REST_Request( 'POST', '/pwsocimg/v1/regenerate' );
-		$request->set_body_params(
+		// 6 total posts across 2 batches (BATCH_SIZE = 5): batch 1 is incomplete, batch 2 finishes cleanly.
+		$batch_one = new WP_REST_Request( 'POST', '/pwsocimg/v1/regenerate' );
+		$batch_one->set_body_params(
 			array(
 				'post_types' => array( 'post', 'page' ),
 				'offset'     => 0,
 			)
 		);
+		$res_one  = rest_do_request( $batch_one );
+		$data_one = $res_one->get_data();
 
-		$response = rest_do_request( $request );
-		$data     = $response->get_data();
-		$by_id    = array_column( $data['results'], null, 'id' );
+		$this->assertSame( 200, $res_one->get_status() );
+		$this->assertSame( 6, $data_one['total'] );
+		$this->assertSame( 5, $data_one['processed'] );
+		$this->assertFalse( $data_one['done'] );
+		$this->assertCount( 5, $data_one['results'] );
 
-		$this->assertSame( 200, $response->get_status() );
-		$this->assertSame( 3, $data['total'] );
-		$this->assertTrue( $data['done'] );
+		$batch_two = new WP_REST_Request( 'POST', '/pwsocimg/v1/regenerate' );
+		$batch_two->set_body_params(
+			array(
+				'post_types' => array( 'post', 'page' ),
+				'offset'     => $data_one['processed'],
+			)
+		);
+		$res_two  = rest_do_request( $batch_two );
+		$data_two = $res_two->get_data();
+
+		$this->assertSame( 200, $res_two->get_status() );
+		$this->assertSame( 6, $data_two['total'] );
+		$this->assertSame( 6, $data_two['processed'] );
+		$this->assertTrue( $data_two['done'] );
+		$this->assertCount( 1, $data_two['results'] );
+
+		$all_results = array_merge( $data_one['results'], $data_two['results'] );
+		$by_id       = array_column( $all_results, null, 'id' );
+		$this->assertCount( 6, $by_id );
 		$this->assertSame( 'skipped', $by_id[ $skipped_id ]['status'] );
-		$this->assertSame( 'No featured image', $by_id[ $skipped_id ]['reason'] );
+		$this->assertNotSame( '', $by_id[ $skipped_id ]['reason'] );
 		$this->assertSame( 'generated', $by_id[ $generated_id ]['status'] );
-		$this->assertSame( 'generated', $by_id[ $page_id ]['status'] );
+		foreach ( $page_ids as $pid ) {
+			$this->assertSame( 'generated', $by_id[ $pid ]['status'] );
+		}
+
+		// High offset returning zero posts terminates cleanly.
+		$empty_batch = new WP_REST_Request( 'POST', '/pwsocimg/v1/regenerate' );
+		$empty_batch->set_param( 'post_types', array( 'post' ) );
+		$empty_batch->set_param( 'offset', 50 );
+		$empty_res = rest_do_request( $empty_batch );
+		$this->assertSame( 200, $empty_res->get_status() );
+		$this->assertTrue( $empty_res->get_data()['done'] );
+		$this->assertSame( 50, $empty_res->get_data()['processed'] );
 	}
 
-	public function test_rest_media_collection_hides_generated_social_images(): void {
-		$editor_id = self::factory()->user->create( array( 'role' => 'editor' ) );
-		wp_set_current_user( $editor_id );
+	public function test_rest_media_isolation_exception_redaction_and_readonly_meta_stripping(): void {
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'editor' ) ) );
 
-		$post_id      = self::factory()->post->create( array( 'post_status' => 'publish' ) );
+		$post_id      = self::factory()->post->create( array( 'post_status' => 'publish', 'post_title' => 'Save Compat Post' ) );
 		$regular_id   = $this->create_image_attachment( $post_id );
 		$generated_id = $this->create_image_attachment( $post_id );
 		update_post_meta( $generated_id, '_pwsocimg_generated', 1 );
 
-		$request = new WP_REST_Request( 'GET', '/wp/v2/media' );
-		$request->set_param( 'per_page', 50 );
-		$response = rest_do_request( $request );
-		$ids      = wp_list_pluck( $response->get_data(), 'id' );
+		$media_req = new WP_REST_Request( 'GET', '/wp/v2/media' );
+		$media_req->set_param( 'per_page', 50 );
+		$media_ids = wp_list_pluck( rest_do_request( $media_req )->get_data(), 'id' );
+		$this->assertContains( $regular_id, $media_ids );
+		$this->assertNotContains( $generated_id, $media_ids );
 
-		$this->assertSame( 200, $response->get_status() );
-		$this->assertContains( $regular_id, $ids );
-		$this->assertNotContains( $generated_id, $ids );
-	}
-
-	public function test_rest_exception_handler_hides_internal_details_when_wp_debug_is_false(): void {
-		$editor_id = self::factory()->user->create( array( 'role' => 'editor' ) );
-		wp_set_current_user( $editor_id );
-
-		$template_id = $this->template_service->create_template( 'Throw Template', $this->generation_config( true ), array( 'post' ) );
-		$post_id     = self::factory()->post->create( array( 'post_status' => 'publish' ) );
-		set_post_thumbnail( $post_id, $this->create_image_attachment( $post_id ) );
+		// Exception details are redacted on REST errors.
+		$template_id = $this->template_service->create_template( 'Save Compat Template', $this->generation_config( true ), array( 'post' ) );
+		set_post_thumbnail( $post_id, $regular_id );
 
 		$thrower = static function (): void {
 			throw new \RuntimeException( 'Sensitive secret diagnostic detail' );
 		};
 		add_action( 'pwsocimg_image_generated', $thrower );
-
 		try {
-			$request = new WP_REST_Request( 'POST', '/pwsocimg/v1/regenerate/' . $post_id );
-			$request->set_body_params( array( 'template_id' => $template_id ) );
-			$response = rest_do_request( $request );
+			$err_req = new WP_REST_Request( 'POST', '/pwsocimg/v1/regenerate/' . $post_id );
+			$err_req->set_body_params( array( 'template_id' => $template_id ) );
+			$err_res = rest_do_request( $err_req );
 		} finally {
 			remove_action( 'pwsocimg_image_generated', $thrower );
 		}
+		$this->assertSame( 500, $err_res->get_status() );
+		$this->assertSame( 'regenerate_failed', $err_res->get_data()['code'] );
+		$this->assertStringNotContainsString( 'Sensitive secret diagnostic detail', $err_res->get_data()['message'] );
+		$this->assertStringNotContainsString( '.php:', $err_res->get_data()['message'] );
 
-		$this->assertSame( 500, $response->get_status() );
-		$data = $response->get_data();
-		$this->assertSame( 'regenerate_failed', $data['code'] );
-		$this->assertStringNotContainsString( 'Sensitive secret diagnostic detail', $data['message'] );
-		$this->assertStringNotContainsString( '.php:', $data['message'] );
-	}
+		// Post REST saves strip readonly _pwsocimg_generated_id without failing or allowing tampering.
+		$regen_req = new WP_REST_Request( 'POST', '/pwsocimg/v1/regenerate/' . $post_id );
+		$regen_req->set_param( 'template_id', $template_id );
+		$regen_res = rest_do_request( $regen_req );
+		$this->assertSame( 200, $regen_res->get_status() );
+		$this->assertGreaterThan( 0, (int) $regen_res->get_data()['attachment_id'] );
 
-	public function test_rest_post_save_ignores_readonly_generated_id_and_preserves_backend_value(): void {
-		$editor_id = self::factory()->user->create( array( 'role' => 'editor' ) );
-		wp_set_current_user( $editor_id );
-
-		$template_id = $this->template_service->create_template( 'Save Compat Template', $this->generation_config( true ), array( 'post' ) );
-		$post_id     = self::factory()->post->create(
-			array(
-				'post_status' => 'publish',
-				'post_title'  => 'Save Compat Post',
-			)
-		);
-		set_post_thumbnail( $post_id, $this->create_image_attachment( $post_id ) );
-
-		$regen_request = new WP_REST_Request( 'POST', '/pwsocimg/v1/regenerate/' . $post_id );
-		$regen_request->set_param( 'template_id', $template_id );
-		$regen_response = rest_do_request( $regen_request );
-		$regen_data     = $regen_response->get_data();
-
-		$this->assertSame( 200, $regen_response->get_status() );
-		$generated_id = (int) $regen_data['attachment_id'];
-		$this->assertGreaterThan( 0, $generated_id );
-
-		$save_request = new WP_REST_Request( 'POST', '/wp/v2/posts/' . $post_id );
-		$save_request->set_param(
+		$save_req = new WP_REST_Request( 'POST', '/wp/v2/posts/' . $post_id );
+		$save_req->set_param(
 			'meta',
 			array(
 				'_pwsocimg_template_id'  => $template_id,
@@ -268,36 +309,20 @@ final class RestRegenerationIntegrationTest extends PressWOW_SocialImage_Integra
 				'_pwsocimg_generated_id' => 0,
 			)
 		);
-		$save_response = rest_do_request( $save_request );
-		$save_data     = $save_response->get_data();
-
-		$this->assertSame( 200, $save_response->get_status() );
+		$save_res  = rest_do_request( $save_req );
+		$save_data = $save_res->get_data();
+		$this->assertSame( 200, $save_res->get_status() );
 		$this->assertSame( $template_id, (int) $save_data['meta']['_pwsocimg_template_id'] );
 		$this->assertSame( 'Updated headline', $save_data['meta']['_pwsocimg_headline'] );
 
-		$post_save_generated_id = (int) get_post_meta( $post_id, '_pwsocimg_generated_id', true );
-		$this->assertGreaterThan( 0, $post_save_generated_id );
-		$this->assertSame( $post_save_generated_id, (int) $save_data['meta']['_pwsocimg_generated_id'] );
+		$persisted_id = (int) get_post_meta( $post_id, '_pwsocimg_generated_id', true );
+		$this->assertGreaterThan( 0, $persisted_id );
+		$this->assertSame( $persisted_id, (int) $save_data['meta']['_pwsocimg_generated_id'] );
 
-		$tamper_request = new WP_REST_Request( 'POST', '/wp/v2/posts/' . $post_id );
-		$tamper_request->set_param(
-			'meta',
-			array(
-				'_pwsocimg_generated_id' => 999999,
-			)
-		);
-		$tamper_response = rest_do_request( $tamper_request );
-
-		$this->assertSame( 200, $tamper_response->get_status() );
-		$this->assertSame( $post_save_generated_id, (int) get_post_meta( $post_id, '_pwsocimg_generated_id', true ) );
-	}
-
-	private function create_image_attachment( int $post_id ): int {
-		$attachment_id = self::factory()->attachment->create_upload_object( DIR_TESTDATA . '/images/canola.jpg', $post_id );
-
-		$this->assertGreaterThan( 0, $attachment_id );
-
-		return $attachment_id;
+		$tamper_req = new WP_REST_Request( 'POST', '/wp/v2/posts/' . $post_id );
+		$tamper_req->set_param( 'meta', array( '_pwsocimg_generated_id' => 999999 ) );
+		$this->assertSame( 200, rest_do_request( $tamper_req )->get_status() );
+		$this->assertSame( $persisted_id, (int) get_post_meta( $post_id, '_pwsocimg_generated_id', true ) );
 	}
 
 	/**

@@ -24,31 +24,22 @@ class Template_Controller extends WP_REST_Controller {
 
 	use REST_Controller_Trait;
 
-	/**
-	 * REST namespace.
-	 *
-	 * @var string
-	 */
 	protected $namespace = 'pwsocimg/v1';
 
-	/**
-	 * Constructor.
-	 *
-	 * @param Template_Service $template_service Template service.
-	 * @param Font_Resolver    $font_resolver    Font resolver service.
-	 */
 	public function __construct(
 		private Template_Service $template_service,
 		private Font_Resolver $font_resolver
 	) {}
 
-	/**
-	 * Register REST routes.
-	 *
-	 * @return void
-	 */
 	public function register_routes(): void {
-		// Templates CRUD.
+		$admin_cap = static fn(): bool => current_user_can( 'manage_options' );
+		$id_arg    = array( 'id' => $this->id_arg() );
+		$fields    = fn( bool $with_defaults ): array => array(
+			'title'      => $this->arg( 'string', array( 'sanitize_callback' => 'sanitize_text_field' ) + ( $with_defaults ? array( 'default' => '' ) : array() ) ),
+			'config'     => $this->arg( 'object', $with_defaults ? array( 'default' => array() ) : array() ),
+			'post_types' => $this->arg( 'array', array( 'items' => array( 'type' => 'string' ) ) + ( $with_defaults ? array( 'default' => array() ) : array() ) ),
+		);
+
 		register_rest_route(
 			$this->namespace,
 			'/templates',
@@ -56,34 +47,14 @@ class Template_Controller extends WP_REST_Controller {
 				array(
 					'methods'             => WP_REST_Server::READABLE,
 					'callback'            => array( $this, 'get_templates' ),
-					'permission_callback' => fn() => current_user_can( 'manage_options' ),
+					'permission_callback' => $admin_cap,
 					'args'                => array(),
 				),
 				array(
 					'methods'             => WP_REST_Server::CREATABLE,
 					'callback'            => array( $this, 'create_template' ),
-					'permission_callback' => fn() => current_user_can( 'manage_options' ),
-					'args'                => array(
-						'title'      => array(
-							'type'              => 'string',
-							'default'           => '',
-							'validate_callback' => 'rest_validate_request_arg',
-							'sanitize_callback' => 'sanitize_text_field',
-						),
-						'config'     => array(
-							'type'              => 'object',
-							'default'           => array(),
-							'validate_callback' => 'rest_validate_request_arg',
-						),
-						'post_types' => array(
-							'type'              => 'array',
-							'default'           => array(),
-							'validate_callback' => 'rest_validate_request_arg',
-							'items'             => array(
-								'type' => 'string',
-							),
-						),
-					),
+					'permission_callback' => $admin_cap,
+					'args'                => $fields( true ),
 				),
 			)
 		);
@@ -95,168 +66,94 @@ class Template_Controller extends WP_REST_Controller {
 				array(
 					'methods'             => WP_REST_Server::READABLE,
 					'callback'            => array( $this, 'get_template' ),
-					'permission_callback' => fn() => current_user_can( 'manage_options' ),
-					'args'                => array(
-						'id' => array(
-							'type'              => 'integer',
-							'minimum'           => 1,
-							'required'          => true,
-							'validate_callback' => 'rest_validate_request_arg',
-							'sanitize_callback' => 'absint',
-						),
-					),
+					'permission_callback' => $admin_cap,
+					'args'                => $id_arg,
 				),
 				array(
 					'methods'             => 'PUT, PATCH',
 					'callback'            => array( $this, 'update_template' ),
-					'permission_callback' => fn() => current_user_can( 'manage_options' ),
-					'args'                => array(
-						'id'         => array(
-							'type'              => 'integer',
-							'minimum'           => 1,
-							'required'          => true,
-							'validate_callback' => 'rest_validate_request_arg',
-							'sanitize_callback' => 'absint',
-						),
-						'title'      => array(
-							'type'              => 'string',
-							'validate_callback' => 'rest_validate_request_arg',
-							'sanitize_callback' => 'sanitize_text_field',
-						),
-						'config'     => array(
-							'type'              => 'object',
-							'validate_callback' => 'rest_validate_request_arg',
-						),
-						'post_types' => array(
-							'type'              => 'array',
-							'validate_callback' => 'rest_validate_request_arg',
-							'items'             => array(
-								'type' => 'string',
-							),
-						),
-					),
+					'permission_callback' => $admin_cap,
+					'args'                => $id_arg + $fields( false ),
 				),
 				array(
 					'methods'             => WP_REST_Server::DELETABLE,
 					'callback'            => array( $this, 'delete_template' ),
-					'permission_callback' => fn() => current_user_can( 'manage_options' ),
-					'args'                => array(
-						'id' => array(
-							'type'              => 'integer',
-							'minimum'           => 1,
-							'required'          => true,
-							'validate_callback' => 'rest_validate_request_arg',
-							'sanitize_callback' => 'absint',
-						),
-					),
+					'permission_callback' => $admin_cap,
+					'args'                => $id_arg,
 				),
 			)
 		);
 
-		// Templates for a specific post type (used by sidebar dropdown).
 		register_rest_route(
 			$this->namespace,
 			'/templates/post-type/(?P<post_type>[a-z0-9_-]+)',
 			array(
 				'methods'             => WP_REST_Server::READABLE,
 				'callback'            => array( $this, 'get_templates_for_post_type' ),
-				'permission_callback' => fn() => current_user_can( 'edit_posts' ),
+				'permission_callback' => static fn(): bool => current_user_can( 'edit_posts' ),
 				'args'                => array(
-					'post_type' => array(
-						'type'              => 'string',
-						'required'          => true,
-						'validate_callback' => 'rest_validate_request_arg',
-						'sanitize_callback' => 'sanitize_key',
+					'post_type' => $this->arg(
+						'string',
+						array(
+							'required'          => true,
+							'sanitize_callback' => 'sanitize_key',
+						)
 					),
 				),
 			)
 		);
 
-		// Available fonts.
-		register_rest_route(
-			$this->namespace,
-			'/fonts',
+		foreach (
 			array(
-				'methods'             => WP_REST_Server::READABLE,
-				'callback'            => array( $this, 'get_fonts' ),
-				'permission_callback' => fn() => current_user_can( 'manage_options' ),
-				'args'                => array(),
-			)
-		);
-
-		// Available post types.
-		register_rest_route(
-			$this->namespace,
-			'/post-types',
-			array(
-				'methods'             => WP_REST_Server::READABLE,
-				'callback'            => array( $this, 'get_post_types' ),
-				'permission_callback' => fn() => current_user_can( 'manage_options' ),
-				'args'                => array(),
-			)
-		);
+				'/fonts'      => 'get_fonts',
+				'/post-types' => 'get_post_types',
+			) as $route => $callback
+		) {
+			register_rest_route(
+				$this->namespace,
+				$route,
+				array(
+					'methods'             => WP_REST_Server::READABLE,
+					'callback'            => array( $this, $callback ),
+					'permission_callback' => $admin_cap,
+					'args'                => array(),
+				)
+			);
+		}
 	}
 
-	/**
-	 * Get all templates.
-	 *
-	 * @return WP_REST_Response
-	 */
 	public function get_templates(): WP_REST_Response {
 		return new WP_REST_Response( $this->template_service->get_templates() );
 	}
 
-	/**
-	 * Get a single template.
-	 *
-	 * @param WP_REST_Request $request Request object.
-	 * @return WP_REST_Response|\WP_Error
-	 */
 	public function get_template( WP_REST_Request $request ): WP_REST_Response|\WP_Error {
 		$template = $this->template_service->get_template( (int) $request['id'] );
 
-		if ( ! $template ) {
-			return $this->error( 'not_found', __( 'Template not found.', 'presswow-socialimage' ), 404 );
-		}
-
-		return new WP_REST_Response( $template );
+		return $template
+		? new WP_REST_Response( $template )
+		: $this->error( 'not_found', __( 'Template not found.', 'presswow-socialimage' ), 404 );
 	}
 
-	/**
-	 * Create a template.
-	 *
-	 * @param WP_REST_Request $request Request object.
-	 * @return WP_REST_Response|\WP_Error
-	 */
 	public function create_template( WP_REST_Request $request ): WP_REST_Response|\WP_Error {
-		$raw_title  = $request->get_param( 'title' );
-		$raw_config = $request->get_param( 'config' );
-		$raw_types  = $request->get_param( 'post_types' );
-
-		$name       = is_string( $raw_title ) ? sanitize_text_field( $raw_title ) : '';
-		$config     = is_array( $raw_config ) ? $raw_config : array();
-		$post_types = is_array( $raw_types ) ? $raw_types : array();
-
+		$raw_title = $request->get_param( 'title' );
+		$name      = is_string( $raw_title ) ? sanitize_text_field( $raw_title ) : '';
 		if ( '' === $name ) {
 			return $this->error( 'missing_title', __( 'Template name is required.', 'presswow-socialimage' ) );
 		}
 
-		$template_id = $this->template_service->create_template( $name, $config, $post_types );
+		$raw_config  = $request->get_param( 'config' );
+		$raw_types   = $request->get_param( 'post_types' );
+		$template_id = $this->template_service->create_template(
+			$name,
+			is_array( $raw_config ) ? $raw_config : array(),
+			is_array( $raw_types ) ? $raw_types : array()
+		);
 
-		if ( ! $template_id ) {
-			return $this->error( 'create_failed', __( 'Failed to create template.', 'presswow-socialimage' ), 500 );
-		}
-
-		$template = $this->template_service->get_template( $template_id );
-		return new WP_REST_Response( $template, 201 );
+		return $template_id > 0
+		? new WP_REST_Response( $this->template_service->get_template( $template_id ), 201 )
+		: $this->error( 'create_failed', __( 'Failed to create template.', 'presswow-socialimage' ), 500 );
 	}
 
-	/**
-	 * Update a template.
-	 *
-	 * @param WP_REST_Request $request Request object.
-	 * @return WP_REST_Response|\WP_Error
-	 */
 	public function update_template( WP_REST_Request $request ): WP_REST_Response|\WP_Error {
 		$template_id = (int) $request['id'];
 		$data        = array_filter(
@@ -265,75 +162,33 @@ class Template_Controller extends WP_REST_Controller {
 				'config'     => $request->get_param( 'config' ),
 				'post_types' => $request->get_param( 'post_types' ),
 			),
-			fn( mixed $value ) => null !== $value
+			static fn( mixed $value ): bool => null !== $value
 		);
 
-		$success = $this->template_service->update_template( $template_id, $data );
-
-		if ( ! $success ) {
-			return $this->error( 'update_failed', __( 'Failed to update template.', 'presswow-socialimage' ), 500 );
-		}
-
-		$template = $this->template_service->get_template( $template_id );
-		return new WP_REST_Response( $template );
+		return $this->template_service->update_template( $template_id, $data )
+		? new WP_REST_Response( $this->template_service->get_template( $template_id ) )
+		: $this->error( 'update_failed', __( 'Failed to update template.', 'presswow-socialimage' ), 500 );
 	}
 
-	/**
-	 * Delete a template.
-	 *
-	 * @param WP_REST_Request $request Request object.
-	 * @return WP_REST_Response|\WP_Error
-	 */
 	public function delete_template( WP_REST_Request $request ): WP_REST_Response|\WP_Error {
-		$success = $this->template_service->delete_template( (int) $request['id'] );
-
-		if ( ! $success ) {
-			return $this->error( 'delete_failed', __( 'Failed to delete template.', 'presswow-socialimage' ), 500 );
-		}
-
-		return new WP_REST_Response( array( 'deleted' => true ) );
+		return $this->template_service->delete_template( (int) $request['id'] )
+		? new WP_REST_Response( array( 'deleted' => true ) )
+		: $this->error( 'delete_failed', __( 'Failed to delete template.', 'presswow-socialimage' ), 500 );
 	}
 
-	/**
-	 * Get templates for a specific post type.
-	 *
-	 * @param WP_REST_Request $request Request object.
-	 * @return WP_REST_Response
-	 */
 	public function get_templates_for_post_type( WP_REST_Request $request ): WP_REST_Response {
-		$raw_type  = $request['post_type'];
-		$post_type = is_string( $raw_type ) ? sanitize_key( $raw_type ) : '';
-		$templates = '' !== $post_type
-		? $this->template_service->get_published_templates_for_post_type( $post_type )
-		: array();
+		$post_type = is_string( $request['post_type'] ) ? sanitize_key( $request['post_type'] ) : '';
 
-		return new WP_REST_Response( $templates );
+		return new WP_REST_Response(
+			'' !== $post_type ? $this->template_service->get_published_templates_for_post_type( $post_type ) : array()
+		);
 	}
 
-	/**
-	 * Get available fonts.
-	 *
-	 * @return WP_REST_Response
-	 */
 	public function get_fonts(): WP_REST_Response {
 		return new WP_REST_Response( $this->font_resolver->get_available_fonts() );
 	}
 
-	/**
-	 * Get available public post types.
-	 *
-	 * @return WP_REST_Response
-	 */
 	public function get_post_types(): WP_REST_Response {
-		$result = array();
-
-		foreach ( Settings_Page::get_public_post_types() as $pt ) {
-			$result[] = array(
-				'name'  => $pt->name,
-				'label' => $pt->label,
-			);
-		}
-
-		return new WP_REST_Response( $result );
+		return new WP_REST_Response( Settings_Page::get_public_post_type_options() );
 	}
 }

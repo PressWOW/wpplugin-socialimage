@@ -12,7 +12,7 @@ namespace PressWOW\SocialImage\Options;
 use PressWOW\SocialImage\PostTypes\Template_Post_Type;
 
 /**
- * Owns the pwsocimg_settings option and its legacy ACF migration reads.
+ * Owns the pwsocimg_settings option, defaults, sanitization, and indexed request memoization.
  */
 final class Settings_Repository {
 
@@ -33,47 +33,34 @@ final class Settings_Repository {
 
 	private mixed $memo_source = null;
 
+	/** @var array{jpeg_quality: int, twitter_card: string, active_post_types: array<int, string>, enabled_post_types: array<int, string>, default_templates: array<string, int>, custom_fonts: array<int, array{family: string, variants: array<int, array{weight: string, style: string, url: string}>}>}|null */
+	private ?array $index = null;
+
 	private int $version = 0;
 
 	public function register_hooks(): void {
 		add_action( 'added_option', array( $this, 'handle_change' ), 10, 2 );
 		add_action( 'updated_option', array( $this, 'handle_update' ), 10, 3 );
 		add_action( 'deleted_option', array( $this, 'handle_delete' ) );
+		add_filter( 'wp_default_autoload_value', array( $this, 'filter_default_autoload' ), 10, 2 );
 	}
 
-	public function has_stored_settings(): bool {
-		return false !== get_option( self::OPTION, false );
-	}
-
-	public function migrate_legacy(): bool {
-		if ( $this->has_stored_settings() ) {
-			return false;
-		}
-
-		$settings          = $this->sanitize( $this->legacy_settings() );
-		$added             = add_option( self::OPTION, $settings, '', false );
-		$this->memo_source = $settings;
-		$this->memo        = $this->hydrate( $settings );
-		++$this->version;
-
-		return $added;
+	/** Keep new pwsocimg_settings rows non-autoloaded by default. */
+	public function filter_default_autoload( mixed $autoload, mixed $option ): mixed {
+		return self::OPTION === $option ? false : $autoload;
 	}
 
 	/** @return array<string, mixed> */
 	public function all(): array {
 		$stored = get_option( self::OPTION, false );
 		if ( null === $this->memo || $stored !== $this->memo_source ) {
-			$this->memo_source = $stored;
-			$this->memo        = $this->hydrate( $stored );
-			++$this->version;
+			$this->hydrate( $stored );
 		}
 
-		return $this->memo;
+		return $this->memo ?? self::DEFAULTS;
 	}
 
-	/**
-	 * Monotonic cache version incremented whenever stored settings change.
-	 */
+	/** Monotonic cache version incremented whenever stored settings change. */
 	public function version(): int {
 		$this->all();
 
@@ -81,228 +68,67 @@ final class Settings_Repository {
 	}
 
 	public function get( string $key, mixed $default_value = null ): mixed {
-		$settings      = $this->all();
-		$default_value = $default_value ?? ( self::DEFAULTS[ $key ] ?? null );
-
-		return $settings[ $key ] ?? $default_value;
+		return $this->all()[ $key ] ?? $default_value ?? ( self::DEFAULTS[ $key ] ?? null );
 	}
 
 	public function jpeg_quality(): int {
-		return max( 10, min( 100, (int) $this->get( 'jpeg_quality', 90 ) ) );
+		return $this->indexed()['jpeg_quality'];
 	}
 
 	public function twitter_card(): string {
-		$value = $this->get( 'twitter_card', 'summary_large_image' );
-
-		return is_string( $value ) ? $value : 'summary_large_image';
+		return $this->indexed()['twitter_card'];
 	}
 
 	/** @return array<int, string> */
 	public function active_post_types(): array {
-		return $this->normalize_post_types( $this->get( 'active_post_types', array( 'post' ) ), array( 'post' ) );
+		return $this->indexed()['active_post_types'];
 	}
 
 	public function is_post_type_active( string $post_type ): bool {
-		return in_array( $post_type, $this->active_post_types(), true );
+		return in_array( $post_type, $this->indexed()['active_post_types'], true );
 	}
 
 	/** @return array<int, string> */
 	public function enabled_post_types(): array {
-		$types = $this->normalize_post_types( $this->get( 'enabled_post_types', array( 'post' ) ), array( 'post' ) );
-
-		return array_values( array_intersect( $types, $this->active_post_types() ) );
+		return $this->indexed()['enabled_post_types'];
 	}
 
 	public function is_auto_generate_enabled( string $post_type ): bool {
-		return in_array( $post_type, $this->enabled_post_types(), true );
+		return in_array( $post_type, $this->indexed()['enabled_post_types'], true );
 	}
 
 	public function default_template( string $post_type ): int {
-		$mappings = $this->get( 'default_templates', array() );
-		if ( ! is_array( $mappings ) ) {
-			return 0;
-		}
-		foreach ( $mappings as $mapping ) {
-			if ( is_array( $mapping ) && ( $mapping['post_type'] ?? null ) === $post_type ) {
-				return (int) ( $mapping['template'] ?? 0 );
-			}
-		}
-
-		return 0;
+		return $this->indexed()['default_templates'][ $post_type ] ?? 0;
 	}
 
-	/**
-	 * Get normalized custom font families from settings.
-	 *
-	 * @return array<int, array{family: string, variants: array<int, array{weight: string, style: string, url: string}>}>
-	 */
+	/** @return array<int, array{family: string, variants: array<int, array{weight: string, style: string, url: string}>}> */
 	public function custom_fonts(): array {
-		$raw = $this->get( 'custom_fonts', array() );
-
-		if ( ! is_array( $raw ) ) {
-			return array();
-		}
-
-		$fonts = array();
-
-		foreach ( $raw as $family_row ) {
-			if ( ! is_array( $family_row ) ) {
-				continue;
-			}
-
-			$family_name = trim( (string) ( $family_row['family_name'] ?? '' ) );
-			if ( '' === $family_name ) {
-				continue;
-			}
-
-			$variants     = array();
-			$raw_variants = $family_row['variants'] ?? array();
-
-			if ( is_array( $raw_variants ) ) {
-				foreach ( $raw_variants as $variant ) {
-					if ( ! is_array( $variant ) ) {
-						continue;
-					}
-
-					$file_url = (string) ( $variant['file'] ?? '' );
-					if ( '' === $file_url ) {
-						continue;
-					}
-
-					$variants[] = array(
-						'weight' => (string) ( $variant['weight'] ?? '400' ),
-						'style'  => (string) ( $variant['style'] ?? 'normal' ),
-						'url'    => $file_url,
-					);
-				}
-			}
-
-			if ( array() !== $variants ) {
-				$fonts[] = array(
-					'family'   => $family_name,
-					'variants' => $variants,
-				);
-			}
-		}
-
-		return $fonts;
+		return $this->indexed()['custom_fonts'];
 	}
 
 	/** @return array<string, mixed> */
 	public function sanitize( mixed $input ): array {
-		$input              = is_array( $input ) ? $input : array();
-		$default_templates  = $this->sanitize_templates( $input['default_templates'] ?? array() );
-		$raw_enabled        = $this->sanitize_post_types( $input['enabled_post_types'] ?? array() );
-		$has_explicit_types = array_key_exists( 'active_post_types', $input ) || ! empty( $input['_post_types_form'] );
+		$input  = is_array( $input ) ? $input : array();
+		$active = $this->sanitize_post_types( $input['active_post_types'] ?? array() );
+		$card   = sanitize_key( (string) ( $input['twitter_card'] ?? self::DEFAULTS['twitter_card'] ) );
+		$stored = get_option( self::OPTION, array() );
 
-		if ( $has_explicit_types ) {
-			$active_post_types  = $this->sanitize_post_types( $input['active_post_types'] ?? array() );
-			$enabled_post_types = array_values( array_intersect( $raw_enabled, $active_post_types ) );
-		} else {
-			$enabled_post_types = $raw_enabled;
-			$active_post_types  = $this->derive_active_post_types(
-				array(
-					'enabled_post_types' => $enabled_post_types,
-					'default_templates'  => $default_templates,
-				)
-			);
-		}
-
-		$known = array(
-			'jpeg_quality'       => max( 10, min( 100, absint( $input['jpeg_quality'] ?? self::DEFAULTS['jpeg_quality'] ) ) ),
-			'twitter_card'       => $this->sanitize_card( $input['twitter_card'] ?? self::DEFAULTS['twitter_card'] ),
-			'active_post_types'  => $active_post_types,
-			'enabled_post_types' => $enabled_post_types,
-			'default_templates'  => $default_templates,
-			'custom_fonts'       => $this->sanitize_fonts( $input['custom_fonts'] ?? array() ),
-		);
-
-		$stored = $this->stored();
-		unset( $stored['_post_types_form'] );
-
-		return array_merge( $stored, $known );
-	}
-
-	/**
-	 * Read legacy ACF rows in bounded batches as repeater counts become known.
-	 *
-	 * @return array<string, mixed>
-	 */
-	public function legacy_settings(): array {
-		$head           = get_options(
+		return array_merge(
+			is_array( $stored ) ? $stored : array(),
 			array(
-				'options_jpeg_quality',
-				'options_twitter_card',
-				'options_enabled_post_types',
-				'options_default_templates',
-				'options_custom_fonts',
+				'jpeg_quality'       => max( 10, min( 100, absint( $input['jpeg_quality'] ?? self::DEFAULTS['jpeg_quality'] ) ) ),
+				'twitter_card'       => in_array( $card, array( 'summary_large_image', 'summary' ), true ) ? $card : self::DEFAULTS['twitter_card'],
+				'active_post_types'  => $active,
+				'enabled_post_types' => array_values( array_intersect( $this->sanitize_post_types( $input['enabled_post_types'] ?? array() ), $active ) ),
+				'default_templates'  => $this->sanitize_templates( $input['default_templates'] ?? array() ),
+				'custom_fonts'       => $this->sanitize_fonts( $input['custom_fonts'] ?? array() ),
 			)
-		);
-		$template_count = absint( $head['options_default_templates'] ?? 0 );
-		$font_count     = absint( $head['options_custom_fonts'] ?? 0 );
-		$names          = array();
-		for ( $index = 0; $index < $template_count; ++$index ) {
-			$names[] = "options_default_templates_{$index}_post_type";
-			$names[] = "options_default_templates_{$index}_template";
-		}
-		for ( $family = 0; $family < $font_count; ++$family ) {
-			$names[] = "options_custom_fonts_{$family}_family_name";
-			$names[] = "options_custom_fonts_{$family}_variants";
-		}
-		$rows          = array() === $names ? array() : get_options( $names );
-		$variant_names = array();
-		for ( $family = 0; $family < $font_count; ++$family ) {
-			$count = absint( $rows[ "options_custom_fonts_{$family}_variants" ] ?? 0 );
-			for ( $variant = 0; $variant < $count; ++$variant ) {
-				$prefix          = "options_custom_fonts_{$family}_variants_{$variant}_";
-				$variant_names[] = $prefix . 'weight';
-				$variant_names[] = $prefix . 'style';
-				$variant_names[] = $prefix . 'file';
-			}
-		}
-		$variant_rows = array() === $variant_names ? array() : get_options( $variant_names );
-
-		$templates = array();
-		for ( $index = 0; $index < $template_count; ++$index ) {
-			$templates[] = array(
-				'post_type' => (string) ( $rows[ "options_default_templates_{$index}_post_type" ] ?? '' ),
-				'template'  => absint( $rows[ "options_default_templates_{$index}_template" ] ?? 0 ),
-			);
-		}
-		$fonts = array();
-		for ( $family = 0; $family < $font_count; ++$family ) {
-			$variants = array();
-			$count    = absint( $rows[ "options_custom_fonts_{$family}_variants" ] ?? 0 );
-			for ( $variant = 0; $variant < $count; ++$variant ) {
-				$prefix     = "options_custom_fonts_{$family}_variants_{$variant}_";
-				$file       = $variant_rows[ $prefix . 'file' ] ?? '';
-				$file_url   = is_numeric( $file ) ? wp_get_attachment_url( absint( $file ) ) : (string) $file;
-				$variants[] = array(
-					'weight' => (string) ( $variant_rows[ $prefix . 'weight' ] ?? '400' ),
-					'style'  => (string) ( $variant_rows[ $prefix . 'style' ] ?? 'normal' ),
-					'file'   => is_string( $file_url ) ? $file_url : '',
-				);
-			}
-			$fonts[] = array(
-				'family_name' => (string) ( $rows[ "options_custom_fonts_{$family}_family_name" ] ?? '' ),
-				'variants'    => $variants,
-			);
-		}
-
-		return array(
-			'jpeg_quality'       => false !== ( $head['options_jpeg_quality'] ?? false ) ? $head['options_jpeg_quality'] : self::DEFAULTS['jpeg_quality'],
-			'twitter_card'       => false !== ( $head['options_twitter_card'] ?? false ) ? $head['options_twitter_card'] : self::DEFAULTS['twitter_card'],
-			'enabled_post_types' => false !== ( $head['options_enabled_post_types'] ?? false ) ? $head['options_enabled_post_types'] : self::DEFAULTS['enabled_post_types'],
-			'default_templates'  => $templates,
-			'custom_fonts'       => $fonts,
 		);
 	}
 
 	public function handle_change( mixed $option, mixed $value ): void {
-		if ( is_string( $option ) && self::OPTION === $option ) {
-			$this->memo_source = $value;
-			$this->memo        = $this->hydrate( $value );
-			++$this->version;
+		if ( self::OPTION === $option ) {
+			$this->hydrate( $value );
 		}
 	}
 
@@ -312,17 +138,78 @@ final class Settings_Repository {
 	}
 
 	public function handle_delete( mixed $option ): void {
-		if ( is_string( $option ) && self::OPTION === $option ) {
+		if ( self::OPTION === $option ) {
 			$this->memo_source = null;
 			$this->memo        = null;
+			$this->index       = null;
 			++$this->version;
 		}
 	}
 
-	private function sanitize_card( mixed $value ): string {
-		$value = sanitize_key( (string) $value );
+	/** @return array{jpeg_quality: int, twitter_card: string, active_post_types: array<int, string>, enabled_post_types: array<int, string>, default_templates: array<string, int>, custom_fonts: array<int, array{family: string, variants: array<int, array{weight: string, style: string, url: string}>}>} */
+	private function indexed(): array {
+		$this->all();
 
-		return in_array( $value, array( 'summary_large_image', 'summary' ), true ) ? $value : self::DEFAULTS['twitter_card'];
+		return $this->index ?? $this->build_index( self::DEFAULTS );
+	}
+
+	private function hydrate( mixed $stored ): void {
+		$this->memo_source = $stored;
+		$this->memo        = array_merge( self::DEFAULTS, is_array( $stored ) ? $stored : array() );
+		$this->index       = $this->build_index( $this->memo );
+		++$this->version;
+	}
+
+	/**
+	 * @param array<string, mixed> $settings Hydrated settings array.
+	 * @return array{jpeg_quality: int, twitter_card: string, active_post_types: array<int, string>, enabled_post_types: array<int, string>, default_templates: array<string, int>, custom_fonts: array<int, array{family: string, variants: array<int, array{weight: string, style: string, url: string}>}>}
+	 */
+	private function build_index( array $settings ): array {
+		$active  = $this->normalize_post_types( $settings['active_post_types'] ?? null, array( 'post' ) );
+		$enabled = array_values( array_intersect( $this->normalize_post_types( $settings['enabled_post_types'] ?? null, array( 'post' ) ), $active ) );
+
+		$templates = array();
+		foreach ( is_array( $settings['default_templates'] ?? null ) ? $settings['default_templates'] : array() as $mapping ) {
+			if ( is_array( $mapping ) && is_string( $mapping['post_type'] ?? null ) && ! isset( $templates[ $mapping['post_type'] ] ) ) {
+				$templates[ $mapping['post_type'] ] = (int) ( $mapping['template'] ?? 0 );
+			}
+		}
+
+		$fonts = array();
+		foreach ( is_array( $settings['custom_fonts'] ?? null ) ? $settings['custom_fonts'] : array() as $row ) {
+			if ( ! is_array( $row ) || ! is_array( $row['variants'] ?? null ) ) {
+				continue;
+			}
+			$family = trim( (string) ( $row['family_name'] ?? '' ) );
+			if ( '' === $family ) {
+				continue;
+			}
+			$variants = array();
+			foreach ( $row['variants'] as $v ) {
+				if ( is_array( $v ) && '' !== (string) ( $v['file'] ?? '' ) ) {
+					$variants[] = array(
+						'weight' => (string) ( $v['weight'] ?? '400' ),
+						'style'  => (string) ( $v['style'] ?? 'normal' ),
+						'url'    => (string) $v['file'],
+					);
+				}
+			}
+			if ( array() !== $variants ) {
+				$fonts[] = array(
+					'family'   => $family,
+					'variants' => $variants,
+				);
+			}
+		}
+
+		return array(
+			'jpeg_quality'       => max( 10, min( 100, (int) ( $settings['jpeg_quality'] ?? 90 ) ) ),
+			'twitter_card'       => is_string( $settings['twitter_card'] ?? null ) ? $settings['twitter_card'] : 'summary_large_image',
+			'active_post_types'  => $active,
+			'enabled_post_types' => $enabled,
+			'default_templates'  => $templates,
+			'custom_fonts'       => $fonts,
+		);
 	}
 
 	/** @return array<int, string> */
@@ -330,34 +217,31 @@ final class Settings_Repository {
 		if ( ! is_array( $value ) ) {
 			return array();
 		}
-		$types = array();
-		foreach ( $value as $post_type ) {
-			$post_type = sanitize_key( (string) $post_type );
-			if ( 'attachment' !== $post_type && post_type_exists( $post_type ) ) {
-				$types[] = $post_type;
-			}
-		}
 
-		return array_values( array_unique( $types ) );
+		return array_values(
+			array_unique(
+				array_filter(
+					array_map( static fn( mixed $pt ): string => sanitize_key( (string) $pt ), $value ),
+					static fn( string $slug ): bool => 'attachment' !== $slug && post_type_exists( $slug )
+				)
+			)
+		);
 	}
 
 	/** @return array<int, array{post_type: string, template: int}> */
 	private function sanitize_templates( mixed $value ): array {
-		if ( ! is_array( $value ) ) {
-			return array();
-		}
 		$mappings = array();
-		foreach ( $value as $post_type => $template_id ) {
+		foreach ( is_array( $value ) ? $value : array() as $post_type => $template_id ) {
 			if ( is_array( $template_id ) ) {
 				$post_type   = $template_id['post_type'] ?? $post_type;
 				$template_id = $template_id['template'] ?? 0;
 			}
-			$post_type   = sanitize_key( (string) $post_type );
-			$template_id = absint( $template_id );
-			if ( post_type_exists( $post_type ) && 'attachment' !== $post_type && Template_Post_Type::POST_TYPE === get_post_type( $template_id ) ) {
+			$slug = sanitize_key( (string) $post_type );
+			$id   = absint( $template_id );
+			if ( 'attachment' !== $slug && post_type_exists( $slug ) && Template_Post_Type::POST_TYPE === get_post_type( $id ) ) {
 				$mappings[] = array(
-					'post_type' => $post_type,
-					'template'  => $template_id,
+					'post_type' => $slug,
+					'template'  => $id,
 				);
 			}
 		}
@@ -365,31 +249,29 @@ final class Settings_Repository {
 		return $mappings;
 	}
 
-	/** @return array<int, array<string, mixed>> */
+	/** @return array<int, array{family_name: string, variants: array<int, array{weight: string, style: string, file: string}>}> */
 	private function sanitize_fonts( mixed $value ): array {
-		if ( ! is_array( $value ) ) {
-			return array();
-		}
 		$fonts = array();
-		foreach ( $value as $font ) {
-			if ( ! is_array( $font ) ) {
+		foreach ( is_array( $value ) ? $value : array() as $font ) {
+			if ( ! is_array( $font ) || ! is_array( $font['variants'] ?? null ) ) {
 				continue;
 			}
 			$family = sanitize_text_field( (string) ( $font['family_name'] ?? '' ) );
 			if ( '' === $family ) {
 				continue;
 			}
+
 			$variants = array();
-			foreach ( is_array( $font['variants'] ?? null ) ? $font['variants'] : array() as $variant ) {
-				if ( ! is_array( $variant ) ) {
+			foreach ( $font['variants'] as $v ) {
+				if ( ! is_array( $v ) ) {
 					continue;
 				}
-				$file = esc_url_raw( (string) ( $variant['file'] ?? '' ), array( 'http', 'https' ) );
+				$file = esc_url_raw( (string) ( $v['file'] ?? '' ), array( 'http', 'https' ) );
 				if ( '' === $file ) {
 					continue;
 				}
-				$weight     = (string) ( $variant['weight'] ?? '400' );
-				$style      = sanitize_key( (string) ( $variant['style'] ?? 'normal' ) );
+				$weight     = (string) ( $v['weight'] ?? '400' );
+				$style      = sanitize_key( (string) ( $v['style'] ?? 'normal' ) );
 				$variants[] = array(
 					'weight' => in_array( $weight, array( '300', '400', '500', '600', '700', '900' ), true ) ? $weight : '400',
 					'style'  => in_array( $style, array( 'normal', 'italic' ), true ) ? $style : 'normal',
@@ -407,85 +289,13 @@ final class Settings_Repository {
 		return $fonts;
 	}
 
-	/** @return array<string, mixed> */
-	private function stored(): array {
-		$stored = get_option( self::OPTION, array() );
-
-		return is_array( $stored ) ? $stored : array();
-	}
-
 	/**
-	 * Merge stored option rows with defaults and derive active post types for pre-4.1.0 options.
-	 *
-	 * @param mixed $stored Raw option value.
-	 * @return array<string, mixed>
-	 */
-	private function hydrate( mixed $stored ): array {
-		$raw    = is_array( $stored ) ? $stored : array();
-		$merged = array_merge( self::DEFAULTS, $raw );
-
-		if ( ! array_key_exists( 'active_post_types', $raw ) ) {
-			$merged['active_post_types'] = $this->derive_active_post_types( $merged );
-		}
-
-		return $merged;
-	}
-
-	/**
-	 * Normalize a stored list of post type slugs.
-	 *
-	 * @param mixed             $value    Stored value.
-	 * @param array<int,string> $fallback Fallback when value is not an array.
+	 * @param array<int, string> $fallback Fallback when value is not an array.
 	 * @return array<int, string>
 	 */
 	private function normalize_post_types( mixed $value, array $fallback ): array {
-		if ( ! is_array( $value ) ) {
-			return $fallback;
-		}
-
-		return array_values(
-			array_unique(
-				array_filter(
-					$value,
-					static fn( mixed $post_type ): bool => is_string( $post_type ) && '' !== $post_type
-				)
-			)
-		);
-	}
-
-	/**
-	 * Derive active post types from legacy auto-generation and default-template settings.
-	 *
-	 * @param array<string, mixed> $settings Settings array.
-	 * @return array<int, string>
-	 */
-	private function derive_active_post_types( array $settings ): array {
-		$active = array();
-
-		if ( is_array( $settings['enabled_post_types'] ?? null ) ) {
-			foreach ( $settings['enabled_post_types'] as $post_type ) {
-				if ( is_string( $post_type ) && '' !== $post_type ) {
-					$active[] = $post_type;
-				}
-			}
-		}
-
-		if ( is_array( $settings['default_templates'] ?? null ) ) {
-			foreach ( $settings['default_templates'] as $post_type => $mapping ) {
-				if ( is_array( $mapping ) ) {
-					$slug        = $mapping['post_type'] ?? $post_type;
-					$template_id = absint( $mapping['template'] ?? 0 );
-				} else {
-					$slug        = $post_type;
-					$template_id = absint( $mapping );
-				}
-
-				if ( is_string( $slug ) && '' !== $slug && $template_id > 0 ) {
-					$active[] = $slug;
-				}
-			}
-		}
-
-		return array_values( array_unique( $active ) );
+		return is_array( $value )
+		? array_values( array_unique( array_filter( $value, static fn( mixed $pt ): bool => is_string( $pt ) && '' !== $pt ) ) )
+		: $fallback;
 	}
 }

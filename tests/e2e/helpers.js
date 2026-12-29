@@ -1,5 +1,6 @@
 /**
- * Shared helpers for PressWOW Social Image E2E tests.
+ * Shared Playwright fixture, single-request reset, health guards, and helpers
+ * for PressWOW Social Image E2E tests.
  *
  * @package
  */
@@ -8,77 +9,146 @@ const fs = require( 'fs' );
 const os = require( 'os' );
 const path = require( 'path' );
 const zlib = require( 'zlib' );
-const { spawnSync } = require( 'child_process' );
+const {
+	test: baseTest,
+	expect,
+} = require( '@wordpress/e2e-test-utils-playwright' );
 
-const WP_ENV_BIN = path.resolve( process.cwd(), 'node_modules/.bin/wp-env' );
-const WP_ENV_HOME =
-	process.env.WP_ENV_HOME || path.resolve( process.cwd(), '.wp-env-home' );
+const ASSET_PATH_PATTERN =
+	/\/(?:wp-content\/plugins\/presswow-socialimage|wp-includes|wp-content\/uploads\/pwsocimg)\//;
 
-async function resetSocialImageFixtures( requestUtils ) {
-	await requestUtils.activatePlugin( 'presswow-social-image' );
-	await requestUtils.activateTheme( 'theme' );
+function attachHealthGuards( page, { allowResponse } = {} ) {
+	const pageErrors = [];
+	const failedRequests = [];
+	const badResponses = [];
+	const predicates = allowResponse ? [ allowResponse ] : [];
 
-	const templates = await requestUtils.rest( {
-		path: '/pwsocimg/v1/templates',
-	} );
+	const isAllowed = ( entry ) =>
+		predicates.some( ( predicate ) => {
+			try {
+				return Boolean( predicate( entry ) );
+			} catch {
+				return false;
+			}
+		} );
 
-	await Promise.all(
-		templates.map( ( template ) =>
-			requestUtils.rest( {
-				method: 'DELETE',
-				path: `/pwsocimg/v1/templates/${ template.id }`,
-			} )
-		)
-	);
+	const onPageError = ( error ) => {
+		pageErrors.push( error?.stack || error?.message || String( error ) );
+	};
 
-	resetWordPressOption( 'pwsocimg_settings' );
-	await requestUtils.deleteAllPosts();
-	await requestUtils.deleteAllPosts( 'pages' );
-	await requestUtils.deleteAllMedia();
-}
-
-function resetWordPressOption( optionName ) {
-	const deleteExpression = `delete_option( ${ JSON.stringify(
-		optionName
-	) } );`;
-	const result = spawnSync(
-		WP_ENV_BIN,
-		[
-			'--config=.wp-env.test.json',
-			'run',
-			'cli',
-			'wp',
-			'eval',
-			deleteExpression,
-		],
-		{
-			cwd: process.cwd(),
-			env: {
-				...process.env,
-				WP_ENV_HOME,
-			},
-			encoding: 'utf8',
-			stdio: 'pipe',
+	const onRequestFailed = ( request ) => {
+		const errorText = request.failure()?.errorText || '';
+		if ( errorText === 'net::ERR_ABORTED' ) {
+			return;
 		}
-	);
-
-	if ( result.error ) {
-		throw result.error;
-	}
-
-	if ( result.status !== 0 ) {
-		const details =
-			result.stderr.trim() ||
-			result.stdout.trim() ||
-			`wp-env exited with status ${ result.status }${
-				result.signal ? ` after signal ${ result.signal }` : ''
-			}`;
-
-		throw new Error(
-			`Failed to delete WordPress option "${ optionName }": ${ details }`
+		const url = request.url();
+		if (
+			! ASSET_PATH_PATTERN.test( url ) &&
+			! url.includes( '/wp-json/' )
+		) {
+			return;
+		}
+		if ( isAllowed( request ) ) {
+			return;
+		}
+		failedRequests.push(
+			`${ request.method() } ${ url } (${ errorText || 'requestfailed' })`
 		);
-	}
+	};
+
+	const onResponse = ( response ) => {
+		const status = response.status();
+		if ( status < 400 ) {
+			return;
+		}
+		const url = response.url();
+		const isTrackedAsset =
+			ASSET_PATH_PATTERN.test( url ) || url.includes( '/wp-json/' );
+		const isServerError = status >= 500;
+		if ( ! isTrackedAsset && ! isServerError ) {
+			return;
+		}
+		if ( isAllowed( response ) ) {
+			return;
+		}
+		badResponses.push(
+			`${ status } ${ response.request().method() } ${ url }`
+		);
+	};
+
+	page.on( 'pageerror', onPageError );
+	page.on( 'requestfailed', onRequestFailed );
+	page.on( 'response', onResponse );
+
+	return {
+		detach() {
+			page.off( 'pageerror', onPageError );
+			page.off( 'requestfailed', onRequestFailed );
+			page.off( 'response', onResponse );
+		},
+		assertHealthy() {
+			const issues = [];
+			if ( pageErrors.length ) {
+				issues.push(
+					`Uncaught pageerror(s):\n${ pageErrors.join( '\n' ) }`
+				);
+			}
+			if ( failedRequests.length ) {
+				issues.push(
+					`Failed request(s):\n${ failedRequests.join( '\n' ) }`
+				);
+			}
+			if ( badResponses.length ) {
+				issues.push(
+					`Unexpected error response(s):\n${ badResponses.join(
+						'\n'
+					) }`
+				);
+			}
+			expect( issues, issues.join( '\n\n' ) ).toEqual( [] );
+		},
+	};
 }
+
+const test = baseTest.extend( {
+	_pwsocimgReset: [
+		async ( { requestUtils }, use ) => {
+			await requestUtils.rest( {
+				method: 'POST',
+				path: '/pwsocimg-test/v1/reset',
+			} );
+			await use();
+		},
+		{ auto: true },
+	],
+
+	allowFailedResponses: async ( {}, use ) => {
+		const predicates = [];
+		const allow = ( predicate ) => {
+			predicates.push( predicate );
+		};
+		allow._predicates = predicates;
+		// eslint-disable-next-line react-hooks/rules-of-hooks -- Playwright fixture callback parameter is named `use`.
+		await use( allow );
+	},
+
+	_pwsocimgHealthGuard: [
+		async ( { page, allowFailedResponses }, use, testInfo ) => {
+			const guard = attachHealthGuards( page, {
+				allowResponse: ( entry ) =>
+					allowFailedResponses._predicates.some( ( fn ) =>
+						fn( entry )
+					),
+			} );
+			await use();
+			guard.detach();
+			if ( testInfo.status === testInfo.expectedStatus ) {
+				guard.assertHealthy();
+			}
+		},
+		{ auto: true },
+	],
+} );
 
 async function createSocialTemplate(
 	requestUtils,
@@ -157,8 +227,8 @@ function createTestPngBuffer( width = 64, height = 64 ) {
 	const ihdr = Buffer.alloc( 13 );
 	ihdr.writeUInt32BE( width, 0 );
 	ihdr.writeUInt32BE( height, 4 );
-	ihdr[ 8 ] = 8; // 8-bit depth.
-	ihdr[ 9 ] = 2; // RGB color type.
+	ihdr[ 8 ] = 8;
+	ihdr[ 9 ] = 2;
 
 	const rowSize = 1 + width * 3;
 	const raw = Buffer.alloc( rowSize * height );
@@ -197,9 +267,42 @@ async function uploadTestImage( requestUtils ) {
 	}
 }
 
+async function closeEditorWelcomeGuide( page ) {
+	const welcomeDialog = page.locator( '.edit-post-welcome-guide' );
+
+	if ( await welcomeDialog.isVisible() ) {
+		await welcomeDialog.locator( 'button[aria-label]' ).first().click();
+	}
+}
+
+async function openSocialImagePanel( page ) {
+	const panelButton = page.getByRole( 'button', { name: 'Social Image' } );
+	await expect( panelButton ).toBeVisible();
+
+	if ( 'false' === ( await panelButton.getAttribute( 'aria-expanded' ) ) ) {
+		await panelButton.click();
+	}
+}
+
+async function saveEditedPost( page ) {
+	const saveButton = page
+		.locator( '.editor-post-publish-button__button' )
+		.first();
+
+	await expect( saveButton ).toBeEnabled();
+	await saveButton.click();
+	await expect(
+		page.locator( '.components-snackbar' ).first()
+	).toBeVisible();
+}
+
 module.exports = {
+	closeEditorWelcomeGuide,
 	createSocialTemplate,
 	defaultTemplateConfig,
-	resetSocialImageFixtures,
+	expect,
+	openSocialImagePanel,
+	saveEditedPost,
+	test,
 	uploadTestImage,
 };

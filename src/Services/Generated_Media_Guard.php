@@ -15,32 +15,17 @@ namespace PressWOW\SocialImage\Services;
  */
 final class Generated_Media_Guard {
 
-	/**
-	 * Register administrator media-library isolation hooks.
-	 *
-	 * @return void
-	 */
 	public function register_admin_hooks(): void {
 		add_filter( 'ajax_query_attachments_args', array( $this, 'hide_generated_media' ) );
 		add_action( 'pre_get_posts', array( $this, 'hide_generated_media_list' ) );
 	}
 
-	/**
-	 * Register REST attachment isolation and read-only meta stripping hooks.
-	 *
-	 * @return void
-	 */
 	public function register_rest_hooks(): void {
-		add_filter( 'rest_attachment_query', array( $this, 'hide_generated_media_rest' ), 10, 2 );
+		add_filter( 'rest_attachment_query', array( $this, 'hide_generated_media' ) );
 		add_filter( 'rest_request_before_callbacks', array( $this, 'strip_readonly_generated_meta' ), 10, 3 );
 	}
 
-	/**
-	 * Filter generated attachments from the media modal.
-	 *
-	 * @param mixed $query Media query arguments.
-	 * @return mixed
-	 */
+	/** Filter generated attachments from media modal and REST attachment queries. */
 	public function hide_generated_media( mixed $query ): mixed {
 		if ( ! is_array( $query ) ) {
 			return $query;
@@ -51,12 +36,7 @@ final class Generated_Media_Guard {
 		return $query;
 	}
 
-	/**
-	 * Filter generated attachments from the admin media list table.
-	 *
-	 * @param mixed $query Current query instance.
-	 * @return void
-	 */
+	/** Filter generated attachments from the admin media list table. */
 	public function hide_generated_media_list( mixed $query ): void {
 		if ( ! $query instanceof \WP_Query || ! is_admin() || ! $query->is_main_query() ) {
 			return;
@@ -70,44 +50,13 @@ final class Generated_Media_Guard {
 		$query->set( 'meta_query', $this->append_exclude_clause( $query->get( 'meta_query' ) ) );
 	}
 
-	/**
-	 * Filter generated attachments from REST attachment queries.
-	 *
-	 * @param mixed $args    Query arguments.
-	 * @param mixed $request REST request.
-	 * @return mixed
-	 */
-	public function hide_generated_media_rest( mixed $args, mixed $request ): mixed {
-		unset( $request );
-
-		if ( ! is_array( $args ) ) {
-			return $args;
-		}
-
-		$args['meta_query'] = $this->append_exclude_clause( $args['meta_query'] ?? null );
-
-		return $args;
-	}
-
-	/**
-	 * Ignore client writes to read-only generated attachment metadata on post saves.
-	 *
-	 * Gutenberg submits the full merged entity `meta` object on post saves, which
-	 * can include a stale `_pwsocimg_generated_id` value after backend regeneration.
-	 * Stripping it before REST callbacks run preserves backend-only ownership while
-	 * keeping the field readable via REST.
-	 *
-	 * @param mixed $response Current REST response or error.
-	 * @param mixed $handler  Matched route handler.
-	 * @param mixed $request  REST request.
-	 * @return mixed
-	 */
+	/** Strip read-only `_pwsocimg_generated_id` from Gutenberg REST post saves. */
 	public function strip_readonly_generated_meta( mixed $response, mixed $handler, mixed $request ): mixed {
-		if ( ! is_array( $handler ) || ! $request instanceof \WP_REST_Request ) {
-			return $response;
-		}
-
-		if ( ! in_array( $request->get_method(), array( 'POST', 'PUT', 'PATCH' ), true ) ) {
+		if (
+			! is_array( $handler )
+			|| ! $request instanceof \WP_REST_Request
+			|| ! in_array( $request->get_method(), array( 'POST', 'PUT', 'PATCH' ), true )
+		) {
 			return $response;
 		}
 
@@ -125,29 +74,19 @@ final class Generated_Media_Guard {
 		return $response;
 	}
 
-	/**
-	 * Wrap any existing meta query with an AND exclusion clause for generated attachments.
-	 *
-	 * Preserves top-level `OR` or nested clauses intact instead of appending onto a
-	 * top-level `OR` array or overwriting top-level keys.
-	 *
-	 * @param mixed $meta_query Existing meta query clauses.
-	 * @return array<int|string, mixed>
-	 */
+	/** @return array<int|string, mixed> */
 	private function append_exclude_clause( mixed $meta_query ): array {
-		$exclude_clause = array(
+		$exclude = array(
 			'key'     => '_pwsocimg_generated',
 			'compare' => 'NOT EXISTS',
 		);
 
-		if ( ! is_array( $meta_query ) || array() === $meta_query ) {
-			return array( $exclude_clause );
-		}
-
-		return array(
+		return ( ! is_array( $meta_query ) || array() === $meta_query )
+		? array( $exclude )
+		: array(
 			'relation' => 'AND',
 			$meta_query,
-			$exclude_clause,
+			$exclude,
 		);
 	}
 }

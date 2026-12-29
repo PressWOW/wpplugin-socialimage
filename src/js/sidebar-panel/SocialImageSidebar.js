@@ -4,7 +4,7 @@
  * @package
  */
 
-import { useState, useEffect, useCallback } from '@wordpress/element';
+import { useState, useEffect } from '@wordpress/element';
 import { PluginDocumentSettingPanel } from '@wordpress/editor';
 import { useSelect } from '@wordpress/data';
 import { useEntityProp } from '@wordpress/core-data';
@@ -17,10 +17,8 @@ import {
 } from '@wordpress/components';
 import { __ } from '@wordpress/i18n';
 import apiFetch from '@wordpress/api-fetch';
-import './styles/sidebar.scss';
-
-const { pwsocimgSidebar } = window;
-const i18n = pwsocimgSidebar?.i18n || {};
+import { iconImage, iconRotateCw } from '../shared/icons';
+import './styles/sidebar.css';
 
 const PwaiFieldButton = window.pwai?.FieldButton || null;
 
@@ -29,35 +27,24 @@ export default function SocialImageSidebar() {
 		( select ) => select( 'core/editor' ).getCurrentPostType(),
 		[]
 	);
-
-	if ( postType !== pwsocimgSidebar?.postType ) {
-		return null;
-	}
-
-	return <SocialImageSidebarPanel postType={ postType } />;
+	return postType === window.pwsocimgSidebar?.postType ? (
+		<SocialImageSidebarPanel postType={ postType } />
+	) : null;
 }
 
 function SocialImageSidebarPanel( { postType } ) {
-	const postId = useSelect(
-		( select ) => select( 'core/editor' ).getCurrentPostId(),
-		[]
-	);
-	const hasFeaturedImage = useSelect(
-		( select ) =>
-			!! select( 'core/editor' ).getEditedPostAttribute(
-				'featured_media'
-			),
-		[]
-	);
+	const sidebar = window.pwsocimgSidebar || {};
+	const { postId, hasFeaturedImage } = useSelect( ( select ) => {
+		const editor = select( 'core/editor' );
+		return {
+			postId: editor.getCurrentPostId(),
+			hasFeaturedImage:
+				!! editor.getEditedPostAttribute( 'featured_media' ),
+		};
+	}, [] );
 
 	const [ meta, setMeta ] = useEntityProp( 'postType', postType, 'meta' );
-
-	const updateMeta = useCallback(
-		( key, value ) => {
-			setMeta( { [ key ]: value } );
-		},
-		[ setMeta ]
-	);
+	const updateMeta = ( key, value ) => setMeta( { [ key ]: value } );
 
 	const templateId = meta?._pwsocimg_template_id || 0;
 	const headline = meta?._pwsocimg_headline || '';
@@ -65,205 +52,121 @@ function SocialImageSidebarPanel( { postType } ) {
 
 	const [ templates, setTemplates ] = useState( [] );
 	const [ imageUrl, setImageUrl ] = useState( '' );
-	const [ regenerating, setRegenerating ] = useState( false );
 	const [ loading, setLoading ] = useState( true );
+	const [ regenerating, setRegenerating ] = useState( false );
 
-	// Resolve the effective template: explicit selection or post-type default.
-	const defaultTemplateId =
-		parseInt( pwsocimgSidebar?.defaultTemplateId, 10 ) || 0;
-	const autoGenerate = pwsocimgSidebar?.autoGenerate !== false;
-	const noImageMessage = autoGenerate
-		? i18n.noImage ||
-			__(
-				'Social image will be generated on publish.',
-				'presswow-socialimage'
-			)
-		: i18n.noImageManual ||
-			__(
-				'Automatic generation is disabled for this post type. Click Generate to create a social image.',
-				'presswow-socialimage'
-			);
-	const effectiveTemplateId = templateId || defaultTemplateId;
-	const effectiveTemplate = templates.find(
-		( t ) => t.id === effectiveTemplateId
-	);
-
-	// Check if effective template uses image_headline.
-	const hasHeadlinePlaceholder =
-		effectiveTemplate?.config?.layers?.some(
-			( layer ) =>
-				'text' === layer.type && 'image_headline' === layer.textType
-		) || false;
-
-	// Load templates for this post type.
 	useEffect( () => {
 		if ( ! postType ) {
 			return;
 		}
-		const loadData = async () => {
-			try {
-				const data = await apiFetch( {
-					path: `/pwsocimg/v1/templates/post-type/${ postType }`,
-				} );
-				setTemplates( data );
-			} catch {
-				// Silently fail.
-			}
-			setLoading( false );
+		let cancelled = false;
+		apiFetch( { path: `/pwsocimg/v1/templates/post-type/${ postType }` } )
+			.then( ( data ) => ! cancelled && setTemplates( data ) )
+			.catch( () => {} )
+			.finally( () => ! cancelled && setLoading( false ) );
+		return () => {
+			cancelled = true;
 		};
-		loadData();
 	}, [ postType ] );
 
-	// Load generated image URL.
 	useEffect( () => {
 		if ( ! generatedId ) {
 			setImageUrl( '' );
 			return;
 		}
-		const loadImage = async () => {
-			try {
-				const info = await apiFetch( {
-					path: `/pwsocimg/v1/image-info/${ postId }`,
-				} );
-				setImageUrl( info.image_url || '' );
-			} catch {
-				setImageUrl( '' );
-			}
+		let cancelled = false;
+		apiFetch( { path: `/pwsocimg/v1/image-info/${ postId }` } )
+			.then(
+				( info ) => ! cancelled && setImageUrl( info.image_url || '' )
+			)
+			.catch( () => ! cancelled && setImageUrl( '' ) );
+		return () => {
+			cancelled = true;
 		};
-		loadImage();
 	}, [ generatedId, postId ] );
 
-	// Regenerate handler — saves current meta before generating.
-	const handleRegenerate = useCallback( async () => {
+	const autoGenerate = sidebar.autoGenerate !== false;
+	const effectiveTemplate = templates.find(
+		( t ) =>
+			t.id === ( templateId || Number( sidebar.defaultTemplateId ) || 0 )
+	);
+	const hasHeadline = !! effectiveTemplate?.config?.layers?.some(
+		( l ) => 'text' === l.type && 'image_headline' === l.textType
+	);
+
+	const handleRegenerate = async () => {
 		setRegenerating( true );
 		try {
-			const result = await apiFetch( {
+			const res = await apiFetch( {
 				path: `/pwsocimg/v1/regenerate/${ postId }`,
 				method: 'POST',
-				data: {
-					template_id: templateId,
-					headline,
-				},
+				data: { template_id: templateId, headline },
 			} );
-			if ( result.image_url ) {
-				setImageUrl( result.image_url + '?t=' + Date.now() );
+			if ( res.image_url ) {
+				setImageUrl( `${ res.image_url }?t=${ Date.now() }` );
 			}
 		} catch {
 			// Keep the current preview in place if regeneration fails.
 		}
 		setRegenerating( false );
-	}, [ postId, templateId, headline ] );
+	};
 
-	// Wait until post type is resolved and templates are loaded.
-	if ( loading || ! postType ) {
-		return (
-			<PluginDocumentSettingPanel
-				name="pwsocimg-sidebar"
-				title={
-					i18n.panelTitle ||
-					__( 'Social Image', 'presswow-socialimage' )
-				}
-				icon="format-image"
-			>
-				<Spinner />
-			</PluginDocumentSettingPanel>
-		);
-	}
-
-	// No featured image — show info message instead of controls.
-	if ( ! hasFeaturedImage ) {
-		return (
-			<PluginDocumentSettingPanel
-				name="pwsocimg-sidebar"
-				title={
-					i18n.panelTitle ||
-					__( 'Social Image', 'presswow-socialimage' )
-				}
-				icon="format-image"
-			>
+	const renderBody = () => {
+		if ( loading || ! postType ) {
+			return <Spinner />;
+		}
+		if ( ! hasFeaturedImage ) {
+			return (
 				<p className="pwsocimg-sidebar__no-image">
-					{ i18n.noFeaturedImage ||
-						__(
-							'The default social image will be used. To generate a post-specific image, set a featured image.',
-							'presswow-socialimage'
-						) }
+					{ __(
+						'The default social image will be used. To generate a post-specific image, set a featured image.',
+						'presswow-socialimage'
+					) }
 				</p>
-			</PluginDocumentSettingPanel>
-		);
-	}
-
-	// No templates assigned to this post type — show info.
-	if ( ! templates.length ) {
-		return (
-			<PluginDocumentSettingPanel
-				name="pwsocimg-sidebar"
-				title={
-					i18n.panelTitle ||
-					__( 'Social Image', 'presswow-socialimage' )
-				}
-				icon="format-image"
-			>
+			);
+		}
+		if ( ! templates.length ) {
+			return (
 				<p className="pwsocimg-sidebar__no-image">
-					{ i18n.noTemplates ||
-						__(
-							'No templates assigned to this post type. Configure templates in Settings > Social Image.',
-							'presswow-socialimage'
-						) }
+					{ __(
+						'No templates assigned to this post type. Configure templates in Settings > Social Image.',
+						'presswow-socialimage'
+					) }
 				</p>
-			</PluginDocumentSettingPanel>
-		);
-	}
+			);
+		}
 
-	const templateOptions = [
-		{
-			label:
-				i18n.noTemplate || __( 'Use default', 'presswow-socialimage' ),
-			value: 0,
-		},
-		...templates.map( ( t ) => ( {
-			label: t.title,
-			value: t.id,
-		} ) ),
-	];
-
-	return (
-		<PluginDocumentSettingPanel
-			name="pwsocimg-sidebar"
-			title={
-				i18n.panelTitle || __( 'Social Image', 'presswow-socialimage' )
-			}
-			icon="format-image"
-		>
+		return (
 			<Flex direction="column" gap={ 4 } align="stretch">
 				<SelectControl
-					label={
-						i18n.template ||
-						__( 'Template', 'presswow-socialimage' )
-					}
+					label={ __( 'Template', 'presswow-socialimage' ) }
 					value={ templateId }
-					options={ templateOptions }
-					onChange={ ( value ) =>
-						updateMeta(
-							'_pwsocimg_template_id',
-							parseInt( value, 10 )
-						)
+					options={ [
+						{
+							label: __( 'Use default', 'presswow-socialimage' ),
+							value: 0,
+						},
+						...templates.map( ( t ) => ( {
+							label: t.title,
+							value: t.id,
+						} ) ),
+					] }
+					onChange={ ( v ) =>
+						updateMeta( '_pwsocimg_template_id', parseInt( v, 10 ) )
 					}
 				/>
 
-				{ hasHeadlinePlaceholder && (
+				{ hasHeadline && (
 					<div className="pwsocimg-sidebar__headline-row">
 						<div className="pwsocimg-sidebar__headline-input">
 							<TextControl
-								label={
-									i18n.headline ||
-									__(
-										'Image Headline',
-										'presswow-socialimage'
-									)
-								}
+								label={ __(
+									'Image Headline',
+									'presswow-socialimage'
+								) }
 								value={ headline }
-								onChange={ ( value ) =>
-									updateMeta( '_pwsocimg_headline', value )
+								onChange={ ( v ) =>
+									updateMeta( '_pwsocimg_headline', v )
 								}
 								help={ __(
 									'This text appears on the social image.',
@@ -271,18 +174,13 @@ function SocialImageSidebarPanel( { postType } ) {
 								) }
 							/>
 						</div>
-						{ pwsocimgSidebar?.aiAvailable && PwaiFieldButton && (
+						{ sidebar.aiAvailable && PwaiFieldButton && (
 							<div className="pwsocimg-sidebar__ai-button">
 								<PwaiFieldButton
 									postId={ postId }
-									templatePath={
-										pwsocimgSidebar?.aiTemplatePath
-									}
-									onGenerated={ ( value ) =>
-										updateMeta(
-											'_pwsocimg_headline',
-											value
-										)
+									templatePath={ sidebar.aiTemplatePath }
+									onGenerated={ ( v ) =>
+										updateMeta( '_pwsocimg_headline', v )
 									}
 								/>
 							</div>
@@ -293,16 +191,15 @@ function SocialImageSidebarPanel( { postType } ) {
 				<div className="pwsocimg-sidebar__preview">
 					<div className="pwsocimg-sidebar__preview-header">
 						<strong>
-							{ i18n.preview ||
-								__( 'Preview', 'presswow-socialimage' ) }
+							{ __( 'Preview', 'presswow-socialimage' ) }
 						</strong>
 						{ ( imageUrl || autoGenerate ) && (
 							<Button
-								icon="image-rotate"
-								label={
-									i18n.regenerate ||
-									__( 'Regenerate', 'presswow-socialimage' )
-								}
+								icon={ iconRotateCw }
+								label={ __(
+									'Regenerate',
+									'presswow-socialimage'
+								) }
 								onClick={ handleRegenerate }
 								isBusy={ regenerating }
 								disabled={ regenerating }
@@ -329,7 +226,15 @@ function SocialImageSidebarPanel( { postType } ) {
 					) : (
 						<>
 							<p className="pwsocimg-sidebar__no-image">
-								{ noImageMessage }
+								{ autoGenerate
+									? __(
+											'Social image will be generated on publish.',
+											'presswow-socialimage'
+										)
+									: __(
+											'Automatic generation is disabled for this post type. Click Generate to create a social image.',
+											'presswow-socialimage'
+										) }
 							</p>
 							{ ! autoGenerate && (
 								<Button
@@ -339,17 +244,23 @@ function SocialImageSidebarPanel( { postType } ) {
 									disabled={ regenerating }
 									className="pwsocimg-sidebar__generate"
 								>
-									{ i18n.generate ||
-										__(
-											'Generate',
-											'presswow-socialimage'
-										) }
+									{ __( 'Generate', 'presswow-socialimage' ) }
 								</Button>
 							) }
 						</>
 					) }
 				</div>
 			</Flex>
+		);
+	};
+
+	return (
+		<PluginDocumentSettingPanel
+			name="pwsocimg-sidebar"
+			title={ __( 'Social Image', 'presswow-socialimage' ) }
+			icon={ iconImage }
+		>
+			{ renderBody() }
 		</PluginDocumentSettingPanel>
 	);
 }

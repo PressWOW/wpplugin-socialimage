@@ -4,18 +4,17 @@
  * @package
  */
 
-const { test, expect } = require( '@wordpress/e2e-test-utils-playwright' );
 const {
+	test,
+	expect,
+	closeEditorWelcomeGuide,
 	createSocialTemplate,
-	resetSocialImageFixtures,
+	openSocialImagePanel,
+	saveEditedPost,
 	uploadTestImage,
 } = require( './helpers' );
 
 test.describe( 'PressWOW Social Image Gutenberg sidebar', () => {
-	test.beforeEach( async ( { requestUtils } ) => {
-		await resetSocialImageFixtures( requestUtils );
-	} );
-
 	test( 'selects a template, saves headline meta, and regenerates a preview', async ( {
 		admin,
 		page,
@@ -42,20 +41,27 @@ test.describe( 'PressWOW Social Image Gutenberg sidebar', () => {
 				has: page.getByRole( 'button', { name: 'Social Image' } ),
 			} );
 
-		await expect( panel.getByLabel( 'Template' ) ).toBeVisible();
-		await panel.getByLabel( 'Template' ).selectOption( {
-			label: 'E2E Sidebar Template',
-		} );
+		const templateSelect = panel.locator( 'select' ).first();
+		await expect( templateSelect ).toBeVisible();
+		await templateSelect.selectOption( String( template.id ) );
 
-		await expect( panel.getByLabel( 'Image Headline' ) ).toBeVisible();
-		await panel
-			.getByLabel( 'Image Headline' )
-			.fill( 'Browser sidebar headline' );
+		const headlineInput = panel.locator(
+			'.pwsocimg-sidebar__headline-input input'
+		);
+		await expect( headlineInput ).toBeVisible();
+		await headlineInput.fill( 'Browser sidebar headline' );
 
-		await panel.getByRole( 'button', { name: 'Regenerate' } ).click();
-		await expect(
-			panel.getByAltText( 'Generated social preview' )
-		).toBeVisible();
+		await panel.locator( '.pwsocimg-sidebar__regenerate' ).click();
+
+		const previewImg = panel.locator( '.pwsocimg-sidebar__preview-image' );
+		await expect( previewImg ).toBeVisible();
+		await expect
+			.poll( () =>
+				previewImg.evaluate( ( img ) =>
+					img.complete ? img.naturalWidth : 0
+				)
+			)
+			.toBeGreaterThan( 0 );
 
 		await saveEditedPost( page );
 
@@ -108,7 +114,7 @@ test.describe( 'PressWOW Social Image Gutenberg sidebar', () => {
 		requestUtils,
 	} ) => {
 		const media = await uploadTestImage( requestUtils );
-		await createSocialTemplate( requestUtils, {
+		const template = await createSocialTemplate( requestUtils, {
 			title: 'E2E Manual Page Template',
 			postTypes: [ 'page' ],
 		} );
@@ -116,21 +122,16 @@ test.describe( 'PressWOW Social Image Gutenberg sidebar', () => {
 		await admin.visitAdminPage(
 			'options-general.php?page=pwsocimg-settings'
 		);
-		const pagesRow = page.locator( '.pwsocimg-settings-table tbody tr', {
-			hasText: 'Pages',
-		} );
-		await pagesRow
-			.getByRole( 'checkbox', {
-				name: 'Activate social images for Pages',
-			} )
+		await page
+			.locator( 'input[data-pwsocimg-active-toggle][value="page"]' )
 			.check();
-		await pagesRow
-			.getByRole( 'combobox', {
-				name: 'Default template for Pages',
-			} )
-			.selectOption( { label: 'E2E Manual Page Template' } );
-		await page.getByRole( 'button', { name: 'Save Settings' } ).click();
-		await expect( page.getByText( 'Settings saved.' ) ).toBeVisible();
+		await page
+			.locator(
+				'select[name="pwsocimg_settings[default_templates][page]"]'
+			)
+			.selectOption( String( template.id ) );
+		await page.locator( '#submit' ).click();
+		await expect( page.locator( '.notice-success' ).first() ).toBeVisible();
 
 		const pagePost = await requestUtils.rest( {
 			method: 'POST',
@@ -160,20 +161,21 @@ test.describe( 'PressWOW Social Image Gutenberg sidebar', () => {
 			} );
 
 		await expect(
-			panel.getByText(
-				'Automatic generation is disabled for this post type. Click Generate to create a social image.'
-			)
-		).toBeVisible();
-		await expect(
-			panel.getByRole( 'button', { name: 'Regenerate' } )
+			panel.locator( '.pwsocimg-sidebar__regenerate' )
 		).toHaveCount( 0 );
+		await panel.locator( '.pwsocimg-sidebar__generate' ).click();
 
-		await panel.getByRole( 'button', { name: 'Generate' } ).click();
+		const previewImg = panel.locator( '.pwsocimg-sidebar__preview-image' );
+		await expect( previewImg ).toBeVisible();
+		await expect
+			.poll( () =>
+				previewImg.evaluate( ( img ) =>
+					img.complete ? img.naturalWidth : 0
+				)
+			)
+			.toBeGreaterThan( 0 );
 		await expect(
-			panel.getByAltText( 'Generated social preview' )
-		).toBeVisible();
-		await expect(
-			panel.getByRole( 'button', { name: 'Regenerate' } )
+			panel.locator( '.pwsocimg-sidebar__regenerate' )
 		).toBeVisible();
 
 		const afterManual = await requestUtils.rest( {
@@ -182,38 +184,80 @@ test.describe( 'PressWOW Social Image Gutenberg sidebar', () => {
 		} );
 		expect( afterManual.meta._pwsocimg_generated_id ).toBeGreaterThan( 0 );
 	} );
-} );
 
-async function closeEditorWelcomeGuide( page ) {
-	const welcomeDialog = page.getByRole( 'dialog', {
-		name: /Welcome to the editor/,
+	test( 'auto-generates on Gutenberg save, survives re-save, and hides generated media from Media Library', async ( {
+		admin,
+		page,
+		requestUtils,
+	} ) => {
+		const media = await uploadTestImage( requestUtils );
+		const template = await createSocialTemplate( requestUtils, {
+			title: 'E2E Auto Save Template',
+		} );
+		const post = await requestUtils.createPost( {
+			title: 'E2E Auto Save Post',
+			status: 'publish',
+			content: 'Auto-generation on save content.',
+			featured_media: media.id,
+		} );
+
+		// Post starts without a generated social image (no default template assigned yet).
+		const initial = await requestUtils.rest( {
+			path: `/wp/v2/posts/${ post.id }`,
+			params: { context: 'edit' },
+		} );
+		expect( initial.meta._pwsocimg_generated_id ).toBe( 0 );
+
+		// Select template + headline in Gutenberg and Save WITHOUT clicking Regenerate.
+		await admin.editPost( post.id );
+		await closeEditorWelcomeGuide( page );
+		await openSocialImagePanel( page );
+
+		const panel = page
+			.getByRole( 'region', { name: 'Editor settings' } )
+			.locator( '.components-panel__body', {
+				has: page.getByRole( 'button', { name: 'Social Image' } ),
+			} );
+
+		await panel
+			.locator( 'select' )
+			.first()
+			.selectOption( String( template.id ) );
+		await panel
+			.locator( '.pwsocimg-sidebar__headline-input input' )
+			.fill( 'Auto-generated on save' );
+		await saveEditedPost( page );
+
+		const afterSave = await requestUtils.rest( {
+			path: `/wp/v2/posts/${ post.id }`,
+			params: { context: 'edit' },
+		} );
+		const generatedId = afterSave.meta._pwsocimg_generated_id;
+		expect( generatedId ).toBeGreaterThan( 0 );
+
+		// Reload editor with populated readonly _pwsocimg_generated_id and re-save cleanly.
+		await page.reload();
+		await closeEditorWelcomeGuide( page );
+		await openSocialImagePanel( page );
+		await panel
+			.locator( '.pwsocimg-sidebar__headline-input input' )
+			.fill( 'Re-saved headline' );
+		await saveEditedPost( page );
+
+		const afterResave = await requestUtils.rest( {
+			path: `/wp/v2/posts/${ post.id }`,
+			params: { context: 'edit' },
+		} );
+		expect( afterResave.meta._pwsocimg_headline ).toBe(
+			'Re-saved headline'
+		);
+		expect( afterResave.meta._pwsocimg_generated_id ).toBeGreaterThan( 0 );
+
+		// Media Library list view shows the user upload and hides the generated attachment.
+		await admin.visitAdminPage( 'upload.php?mode=list' );
+		await expect( page.locator( `#post-${ media.id }` ) ).toBeVisible();
+		await expect(
+			page.locator( `#post-${ afterResave.meta._pwsocimg_generated_id }` )
+		).toHaveCount( 0 );
 	} );
-
-	if ( await welcomeDialog.isVisible() ) {
-		await welcomeDialog.getByRole( 'button', { name: 'Close' } ).click();
-	}
-}
-
-async function openSocialImagePanel( page ) {
-	const panelButton = page.getByRole( 'button', { name: 'Social Image' } );
-	await expect( panelButton ).toBeVisible();
-
-	if ( 'false' === ( await panelButton.getAttribute( 'aria-expanded' ) ) ) {
-		await panelButton.click();
-	}
-}
-
-async function saveEditedPost( page ) {
-	const topBar = page.getByRole( 'region', { name: 'Editor top bar' } );
-	const saveButton = topBar
-		.getByRole( 'button', { name: /Save|Update/, exact: false } )
-		.first();
-
-	await expect( saveButton ).toBeEnabled();
-	await saveButton.click();
-	await expect(
-		page
-			.getByRole( 'button', { name: 'Dismiss this notice' } )
-			.filter( { hasText: /saved|updated|published/i } )
-	).toBeVisible();
-}
+} );

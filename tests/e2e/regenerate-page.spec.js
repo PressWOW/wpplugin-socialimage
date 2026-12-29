@@ -4,36 +4,42 @@
  * @package
  */
 
-const { test, expect } = require( '@wordpress/e2e-test-utils-playwright' );
 const {
+	test,
+	expect,
 	createSocialTemplate,
 	defaultTemplateConfig,
-	resetSocialImageFixtures,
 	uploadTestImage,
 } = require( './helpers' );
 
 test.describe( 'PressWOW Social Image regenerate page', () => {
-	test.beforeEach( async ( { requestUtils } ) => {
-		await resetSocialImageFixtures( requestUtils );
-	} );
-
-	test( 'renders skipped and generated result rows from batch regeneration', async ( {
+	test( 'processes skipped and generated posts through batch regeneration', async ( {
 		admin,
 		page,
 		requestUtils,
 	} ) => {
+		// Switch Posts to manual-only so fixture posts do not auto-generate before visiting Regenerate.
+		await admin.visitAdminPage(
+			'options-general.php?page=pwsocimg-settings'
+		);
+		await page
+			.locator( 'input[data-pwsocimg-auto-generate][value="post"]' )
+			.uncheck();
+		await page.locator( '#submit' ).click();
+		await expect( page.locator( '.notice-success' ).first() ).toBeVisible();
+
 		const media = await uploadTestImage( requestUtils );
 		const template = await createSocialTemplate( requestUtils, {
 			title: 'E2E Regenerate Template',
 			config: defaultTemplateConfig(),
 		} );
 
-		await requestUtils.createPost( {
+		const noTemplate = await requestUtils.createPost( {
 			title: 'E2E No Template',
 			status: 'publish',
 			content: 'No assigned social image template.',
 		} );
-		await requestUtils.createPost( {
+		const noFeatured = await requestUtils.createPost( {
 			title: 'E2E No Featured Image',
 			status: 'publish',
 			content: 'Template requires a featured image.',
@@ -41,7 +47,7 @@ test.describe( 'PressWOW Social Image regenerate page', () => {
 				_pwsocimg_template_id: template.id,
 			},
 		} );
-		await requestUtils.createPost( {
+		const validPost = await requestUtils.createPost( {
 			title: 'E2E Generated Image',
 			status: 'publish',
 			content: 'Template and featured image are available.',
@@ -54,35 +60,46 @@ test.describe( 'PressWOW Social Image regenerate page', () => {
 
 		await admin.visitAdminPage( 'admin.php?page=pwsocimg-regenerate' );
 
-		await page.getByLabel( /Posts/ ).check();
-		await expect(
-			page.getByRole( 'button', { name: 'Regenerate' } )
-		).toBeEnabled();
-		await page.getByRole( 'button', { name: 'Regenerate' } ).click();
+		await page
+			.locator( '#pwsocimg-regen-post-types input[value="post"]' )
+			.check();
+		await expect( page.locator( '#pwsocimg-regen-start' ) ).toBeEnabled();
+		await page.locator( '#pwsocimg-regen-start' ).click();
 
 		const regenLog = page.locator( '#pwsocimg-regen-log' );
 		await expect( regenLog ).toBeVisible();
 		await expect( page.locator( '#pwsocimg-regen-done' ) ).toBeVisible();
 
-		await expect( regenLog.getByText( 'E2E No Template' ) ).toBeVisible();
+		const rows = page.locator( '#pwsocimg-regen-log-body tr' );
+		await expect( rows ).toHaveCount( 3 );
 		await expect(
-			regenLog.getByText( 'No template assigned' )
+			rows
+				.filter( { hasText: 'E2E No Template' } )
+				.locator( '.pwsocimg-regen-status--skipped' )
 		).toBeVisible();
 		await expect(
-			regenLog.getByText( 'E2E No Featured Image' )
+			rows
+				.filter( { hasText: 'E2E No Featured Image' } )
+				.locator( '.pwsocimg-regen-status--skipped' )
 		).toBeVisible();
 		await expect(
-			regenLog.getByRole( 'cell', {
-				name: 'No featured image',
-				exact: true,
-			} )
+			rows
+				.filter( { hasText: 'E2E Generated Image' } )
+				.locator( '.pwsocimg-regen-status--generated' )
 		).toBeVisible();
-		await expect(
-			regenLog.getByText( 'E2E Generated Image' )
-		).toBeVisible();
-		await expect(
-			regenLog.getByRole( 'cell', { name: 'Generated', exact: true } )
-		).toBeVisible();
-		await expect( page.getByText( '3 / 3 posts processed' ) ).toBeVisible();
+
+		const [ afterNoTemplate, afterNoFeatured, afterValid ] =
+			await Promise.all(
+				[ noTemplate.id, noFeatured.id, validPost.id ].map( ( id ) =>
+					requestUtils.rest( {
+						path: `/wp/v2/posts/${ id }`,
+						params: { context: 'edit' },
+					} )
+				)
+			);
+
+		expect( afterNoTemplate.meta._pwsocimg_generated_id ).toBe( 0 );
+		expect( afterNoFeatured.meta._pwsocimg_generated_id ).toBe( 0 );
+		expect( afterValid.meta._pwsocimg_generated_id ).toBeGreaterThan( 0 );
 	} );
 } );

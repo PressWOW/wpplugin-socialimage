@@ -1,6 +1,6 @@
 <?php
 /**
- * Frontend image output integration tests.
+ * Frontend image output, meta tags, and feed integration tests.
  *
  * @package PressWOW\SocialImage\Tests
  */
@@ -22,7 +22,7 @@ final class FrontendImageOutputIntegrationTest extends PressWOW_SocialImage_Inte
 		parent::tear_down();
 	}
 
-	public function test_resolver_prefers_generated_image_and_falls_back_to_featured_image(): void {
+	public function test_resolver_prefers_generated_falls_back_to_featured_and_cleans_stale_meta(): void {
 		$post_id      = self::factory()->post->create( array( 'post_status' => 'publish' ) );
 		$featured_id  = $this->create_image_attachment( $post_id );
 		$generated_id = $this->create_image_attachment( $post_id );
@@ -32,7 +32,6 @@ final class FrontendImageOutputIntegrationTest extends PressWOW_SocialImage_Inte
 		update_post_meta( $post_id, '_pwsocimg_generated_id', $generated_id );
 
 		$image = ( new Image_Data_Resolver() )->resolve_for_post( $post_id );
-
 		$this->assertIsArray( $image );
 		$this->assertSame( $generated_id, $image['attachment_id'] );
 		$this->assertSame( 'generated', $image['source'] );
@@ -41,36 +40,86 @@ final class FrontendImageOutputIntegrationTest extends PressWOW_SocialImage_Inte
 		$this->assertGreaterThan( 0, $image['height'] );
 		$this->assertGreaterThan( 0, $image['file_size'] );
 
-		delete_post_meta( $post_id, '_pwsocimg_generated_id' );
-
-		$image = ( new Image_Data_Resolver() )->resolve_for_post( $post_id );
-
-		$this->assertIsArray( $image );
-		$this->assertSame( $featured_id, $image['attachment_id'] );
-		$this->assertSame( 'featured', $image['source'] );
-	}
-
-	public function test_resolver_removes_stale_generated_metadata_before_fallback(): void {
-		$post_id     = self::factory()->post->create( array( 'post_status' => 'publish' ) );
-		$featured_id = $this->create_image_attachment( $post_id );
-		$stale_id    = $this->create_image_attachment( $post_id );
-
-		set_post_thumbnail( $post_id, $featured_id );
-		wp_delete_attachment( $stale_id, true );
-		update_post_meta( $post_id, '_pwsocimg_generated_id', $stale_id );
+		// Deleting the generated attachment cleans stale meta and falls back to featured.
+		wp_delete_attachment( $generated_id, true );
+		update_post_meta( $post_id, '_pwsocimg_generated_id', $generated_id );
 		update_post_meta( $post_id, '_pwsocimg_hash', 'stale-hash' );
 
-		$image = ( new Image_Data_Resolver() )->resolve_for_post( $post_id );
-
-		$this->assertIsArray( $image );
-		$this->assertSame( $featured_id, $image['attachment_id'] );
-		$this->assertSame( 'featured', $image['source'] );
+		$fallback = ( new Image_Data_Resolver() )->resolve_for_post( $post_id );
+		$this->assertIsArray( $fallback );
+		$this->assertSame( $featured_id, $fallback['attachment_id'] );
+		$this->assertSame( 'featured', $fallback['source'] );
 		$this->assertFalse( metadata_exists( 'post', $post_id, '_pwsocimg_generated_id' ) );
-		$this->assertSame( 0, (int) get_post_meta( $post_id, '_pwsocimg_generated_id', true ) );
 		$this->assertSame( '', get_post_meta( $post_id, '_pwsocimg_hash', true ) );
 	}
 
-	public function test_meta_tags_emit_only_for_generated_social_images(): void {
+	public function test_resolver_handles_partial_meta_memoizes_invalidates_and_meta_tags_accept_mixed(): void {
+		$post_id      = self::factory()->post->create( array( 'post_status' => 'publish' ) );
+		$featured_id  = $this->create_image_attachment( $post_id );
+		$generated_id = self::factory()->attachment->create_object(
+			array(
+				'post_mime_type' => 'image/jpeg',
+				'post_title'     => 'Partial Meta Generated',
+				'post_status'    => 'inherit',
+				'file'           => 'partial-generated.jpg',
+			),
+			$post_id
+		);
+		update_attached_file( $generated_id, '2026/12/partial-generated.jpg' );
+		update_post_meta( $generated_id, '_wp_attachment_metadata', array( 'file' => '2026/12/partial-generated.jpg' ) );
+		update_post_meta( $generated_id, '_pwsocimg_generated', '1' );
+		update_post_meta( $post_id, '_pwsocimg_generated_id', $generated_id );
+		set_post_thumbnail( $post_id, $featured_id );
+
+		$resolver = new Image_Data_Resolver();
+		$resolver->register_hooks();
+
+		$generated_reads = 0;
+		$thumbnail_reads = 0;
+		$meta_spy        = static function ( mixed $value, int $object_id, string $meta_key ) use ( $post_id, &$generated_reads, &$thumbnail_reads ): mixed {
+			if ( $post_id === $object_id && '_pwsocimg_generated_id' === $meta_key ) {
+				++$generated_reads;
+			} elseif ( $post_id === $object_id && '_thumbnail_id' === $meta_key ) {
+				++$thumbnail_reads;
+			}
+
+			return $value;
+		};
+		add_filter( 'get_post_metadata', $meta_spy, 10, 3 );
+
+		try {
+			$first  = $resolver->resolve_generated_for_post( $post_id );
+			$second = $resolver->resolve_generated_for_post( $post_id );
+
+			$this->assertIsArray( $first );
+			$this->assertSame( $first, $second );
+			$this->assertSame( 0, $first['file_size'] );
+			$this->assertSame( 1, $generated_reads );
+			$this->assertSame( 0, $thumbnail_reads );
+
+			// Mutating _pwsocimg_generated_id invalidates the memoized entry immediately.
+			$replacement_id = $this->create_image_attachment( $post_id );
+			update_post_meta( $replacement_id, '_pwsocimg_generated', '1' );
+			update_post_meta( $post_id, '_pwsocimg_generated_id', $replacement_id );
+
+			$generated_reads = 0;
+			$third           = $resolver->resolve_generated_for_post( $post_id );
+			$fourth          = $resolver->resolve_generated_for_post( $post_id );
+			$this->assertIsArray( $third );
+			$this->assertSame( $third, $fourth );
+			$this->assertSame( $replacement_id, $third['attachment_id'] );
+			$this->assertSame( 1, $generated_reads );
+		} finally {
+			remove_filter( 'get_post_metadata', $meta_spy, 10 );
+		}
+
+		$meta_tags = new Meta_Tags( new Settings_Repository(), $resolver );
+		foreach ( array( false, 0, '', null, '42' ) as $passthrough ) {
+			$this->assertSame( $passthrough, $meta_tags->filter_embed_thumbnail_id( $passthrough ) );
+		}
+	}
+
+	public function test_meta_tags_emit_only_for_generated_images_avoid_thumbnail_read_and_filter_seo_embeds(): void {
 		$post_id      = self::factory()->post->create( array( 'post_status' => 'publish' ) );
 		$featured_id  = $this->create_image_attachment( $post_id );
 		$generated_id = $this->create_image_attachment( $post_id );
@@ -79,140 +128,154 @@ final class FrontendImageOutputIntegrationTest extends PressWOW_SocialImage_Inte
 		update_post_meta( $featured_id, '_wp_attachment_image_alt', '<b>Featured Alt</b>' );
 		update_post_meta( $generated_id, '_pwsocimg_generated', '1' );
 		update_post_meta( $post_id, '_pwsocimg_generated_id', $generated_id );
-		update_option(
-			Settings_Repository::OPTION,
-			array(
-				'twitter_card' => 'summary',
-			)
-		);
+		update_option( Settings_Repository::OPTION, array( 'twitter_card' => 'summary' ) );
 
 		$this->go_to( get_permalink( $post_id ) );
+		do_action( 'wp' );
 
-		$meta_tags = new Meta_Tags( new Settings_Repository(), new Image_Data_Resolver() );
+		$generated_url = wp_get_attachment_url( $generated_id );
+		$this->assertIsString( $generated_url );
+
 		ob_start();
-		$meta_tags->output_meta_tags();
+		do_action( 'wp_head' );
 		$output = (string) ob_get_clean();
 
-		$generated_url = wp_get_attachment_url( $generated_id );
-		$this->assertIsString( $generated_url );
-		$this->assertStringContainsString( 'property="og:image"', $output );
+		$this->assertStringContainsString( 'name="image" property="og:image"', $output );
 		$this->assertStringContainsString( esc_url( $generated_url ), $output );
-		$this->assertStringContainsString( 'content="summary"', $output );
-		$this->assertStringContainsString( 'content="Featured Alt"', $output );
+		$this->assertStringContainsString( 'property="og:image:secure_url"', $output );
+		$this->assertStringContainsString( 'property="og:image:width"', $output );
+		$this->assertStringContainsString( 'property="og:image:height"', $output );
+		$this->assertStringContainsString( 'property="og:image:type" content="image/jpeg"', $output );
+		$this->assertStringContainsString( 'name="twitter:card" content="summary"', $output );
+		$this->assertStringContainsString( 'name="twitter:image:alt" content="Featured Alt"', $output );
 
-		delete_post_meta( $post_id, '_pwsocimg_generated_id' );
-
-		ob_start();
-		$meta_tags->output_meta_tags();
-		$this->assertSame( '', (string) ob_get_clean() );
-	}
-
-	public function test_meta_tags_avoid_duplicate_featured_image_lookup_without_generated_image(): void {
-		$post_id     = self::factory()->post->create( array( 'post_status' => 'publish' ) );
-		$featured_id = $this->create_image_attachment( $post_id );
-
-		set_post_thumbnail( $post_id, $featured_id );
-		$this->go_to( get_permalink( $post_id ) );
-
-		$thumbnail_reads       = 0;
-		$count_thumbnail_reads = static function ( mixed $value, int $object_id, string $meta_key ) use ( $post_id, &$thumbnail_reads ): mixed {
-			if ( $post_id === $object_id && '_thumbnail_id' === $meta_key ) {
-				++$thumbnail_reads;
-			}
-
-			return $value;
-		};
-
-		add_filter( 'get_post_metadata', $count_thumbnail_reads, 10, 3 );
-		$buffer_level = ob_get_level();
-		ob_start();
-
-		try {
-			( new Meta_Tags( new Settings_Repository(), new Image_Data_Resolver() ) )->output_meta_tags();
-			$output = (string) ob_get_clean();
-		} finally {
-			remove_filter( 'get_post_metadata', $count_thumbnail_reads, 10 );
-			while ( ob_get_level() > $buffer_level ) {
-				ob_end_clean();
-			}
+		// Wired third-party SEO & embed filters return the generated image through real WP hooks.
+		foreach (
+			array(
+				'wpseo_opengraph_image',
+				'wpseo_twitter_image',
+				'rank_math/opengraph/facebook/image',
+				'rank_math/opengraph/twitter/image',
+				'seopress_social_og_thumb',
+			) as $seo_filter
+		) {
+			$this->assertSame( $generated_url, apply_filters( $seo_filter, 'https://example.org/fallback.jpg' ) );
 		}
-
-		$this->assertSame( '', $output );
-		$this->assertSame( 0, $thumbnail_reads );
-	}
-
-	public function test_meta_tag_filters_replace_seo_and_embed_images_with_generated_image(): void {
-		$post_id      = self::factory()->post->create( array( 'post_status' => 'publish' ) );
-		$featured_id  = $this->create_image_attachment( $post_id );
-		$generated_id = $this->create_image_attachment( $post_id );
-
-		set_post_thumbnail( $post_id, $featured_id );
-		update_post_meta( $generated_id, '_pwsocimg_generated', '1' );
-		update_post_meta( $post_id, '_pwsocimg_generated_id', $generated_id );
-
-		$this->go_to( get_permalink( $post_id ) );
-
-		$meta_tags     = new Meta_Tags( new Settings_Repository(), new Image_Data_Resolver() );
-		$generated_url = wp_get_attachment_url( $generated_id );
-
-		$this->assertIsString( $generated_url );
-		$this->assertSame( $generated_url, $meta_tags->filter_og_image( 'https://example.org/fallback.jpg' ) );
-		$this->assertSame( $generated_id, $meta_tags->filter_embed_thumbnail_id( $featured_id ) );
-
-		$oembed = $meta_tags->filter_oembed_thumbnail( array( 'thumbnail_url' => 'https://example.org/old.jpg' ), get_post( $post_id ) );
-
+		$this->assertSame( $generated_id, apply_filters( 'embed_thumbnail_id', $featured_id ) );
+		$oembed = apply_filters( 'oembed_response_data', array( 'thumbnail_url' => 'https://example.org/old.jpg' ), get_post( $post_id ), 600, 315 );
 		$this->assertSame( $generated_url, $oembed['thumbnail_url'] );
 		$this->assertArrayHasKey( 'thumbnail_width', $oembed );
 		$this->assertArrayHasKey( 'thumbnail_height', $oembed );
+
+		// Without generated image, output is empty and _thumbnail_id is never queried.
+		delete_post_meta( $post_id, '_pwsocimg_generated_id' );
+
+		$thumbnail_reads = 0;
+		$spy             = static function ( mixed $value, int $object_id, string $meta_key ) use ( $post_id, &$thumbnail_reads ): mixed {
+			if ( $post_id === $object_id && '_thumbnail_id' === $meta_key ) {
+				++$thumbnail_reads;
+			}
+			return $value;
+		};
+		add_filter( 'get_post_metadata', $spy, 10, 3 );
+		try {
+			ob_start();
+			( new Meta_Tags( new Settings_Repository(), new Image_Data_Resolver() ) )->output_meta_tags();
+			$empty = (string) ob_get_clean();
+		} finally {
+			remove_filter( 'get_post_metadata', $spy, 10 );
+		}
+
+		$this->assertSame( '', $empty );
+		$this->assertSame( 0, $thumbnail_reads );
 	}
 
-	public function test_feed_tags_emit_media_rss_and_enclosure_for_featured_or_generated_images(): void {
+	public function test_feed_tags_emit_rss2_and_atom_and_respect_native_enclosure_password_and_filters(): void {
 		$post_id      = self::factory()->post->create( array( 'post_status' => 'publish' ) );
 		$generated_id = $this->create_image_attachment( $post_id );
 
 		update_post_meta( $generated_id, '_pwsocimg_generated', '1' );
 		update_post_meta( $post_id, '_pwsocimg_generated_id', $generated_id );
-
-		$GLOBALS['post'] = get_post( $post_id );
-		setup_postdata( $GLOBALS['post'] );
-
-		ob_start();
-		( new Feed_Tags( new Image_Data_Resolver() ) )->output_rss2_item();
-		$output = (string) ob_get_clean();
-
-		wp_reset_postdata();
-
 		$generated_url = wp_get_attachment_url( $generated_id );
 		$this->assertIsString( $generated_url );
-		$this->assertStringContainsString( '<media:content ', $output );
-		$this->assertStringContainsString( '<media:thumbnail ', $output );
-		$this->assertStringContainsString( '<enclosure ', $output );
-		$this->assertStringContainsString( esc_url( $generated_url ), $output );
 
+		$rss2 = $this->capture_feed_output( $post_id, 'rss2' );
+		$this->assertStringContainsString( '<media:content ', $rss2 );
+		$this->assertStringContainsString( '<media:thumbnail ', $rss2 );
+		$this->assertStringContainsString( '<enclosure ', $rss2 );
+		$this->assertStringContainsString( esc_url( $generated_url ), $rss2 );
+
+		$atom = $this->capture_feed_output( $post_id, 'atom' );
+		$this->assertStringContainsString( '<media:content ', $atom );
+		$this->assertStringContainsString( 'rel="enclosure"', $atom );
+		$this->assertStringContainsString( esc_url( $generated_url ), $atom );
+
+		// Feed namespace hook emits Media RSS xmlns.
+		ob_start();
+		( new Feed_Tags( new Image_Data_Resolver() ) )->output_media_namespace();
+		$this->assertStringContainsString( 'xmlns:media="http://search.yahoo.com/mrss/"', (string) ob_get_clean() );
+
+		// Feed falls back to featured image when no generated social image exists.
+		$featured_only_post = self::factory()->post->create( array( 'post_status' => 'publish' ) );
+		$featured_id        = $this->create_image_attachment( $featured_only_post );
+		set_post_thumbnail( $featured_only_post, $featured_id );
+		$featured_url = wp_get_attachment_url( $featured_id );
+		$this->assertIsString( $featured_url );
+		$this->assertStringContainsString( esc_url( $featured_url ), $this->capture_feed_output( $featured_only_post, 'rss2' ) );
+
+		// Filter suppression and invalid-data normalization contracts.
+		add_filter( 'pwsocimg_should_output_feed_enclosure', '__return_false' );
+		$no_enclosure = $this->capture_feed_output( $post_id, 'rss2' );
+		remove_filter( 'pwsocimg_should_output_feed_enclosure', '__return_false' );
+		$this->assertStringContainsString( '<media:content ', $no_enclosure );
+		$this->assertStringNotContainsString( '<enclosure ', $no_enclosure );
+
+		add_filter( 'pwsocimg_should_output_feed_tags', '__return_false' );
+		$this->assertSame( '', $this->capture_feed_output( $post_id, 'rss2' ) );
+		remove_filter( 'pwsocimg_should_output_feed_tags', '__return_false' );
+
+		add_filter( 'pwsocimg_feed_image_data', '__return_null' );
+		$this->assertSame( '', $this->capture_feed_output( $post_id, 'atom' ) );
+		remove_filter( 'pwsocimg_feed_image_data', '__return_null' );
+
+		$invalid_mime = static fn(): array => array( 'url' => 'https://example.org/file.pdf', 'mime_type' => 'application/pdf' );
+		add_filter( 'pwsocimg_feed_image_data', $invalid_mime );
+		$this->assertSame( '', $this->capture_feed_output( $post_id, 'rss2' ) );
+		remove_filter( 'pwsocimg_feed_image_data', $invalid_mime );
+
+		// Native enclosure metadata suppresses duplicate enclosure element.
 		add_post_meta( $post_id, 'enclosure', "https://example.org/native.jpg\n10\nimage/jpeg" );
+		$native_enclosure = $this->capture_feed_output( $post_id, 'rss2' );
+		$this->assertStringContainsString( '<media:content ', $native_enclosure );
+		$this->assertStringNotContainsString( '<enclosure ', $native_enclosure );
 
+		// Password-protected posts emit nothing.
+		$protected_id = self::factory()->post->create(
+			array(
+				'post_status'   => 'publish',
+				'post_password' => 'secret',
+			)
+		);
+		update_post_meta( $protected_id, '_pwsocimg_generated_id', $generated_id );
+		$this->assertSame( '', $this->capture_feed_output( $protected_id, 'rss2' ) );
+		$this->assertSame( '', $this->capture_feed_output( $protected_id, 'atom' ) );
+	}
+
+	private function capture_feed_output( int $post_id, string $feed_type ): string {
 		$GLOBALS['post'] = get_post( $post_id );
 		setup_postdata( $GLOBALS['post'] );
 
 		ob_start();
-		( new Feed_Tags( new Image_Data_Resolver() ) )->output_rss2_item();
+		$feed_tags = new Feed_Tags( new Image_Data_Resolver() );
+		if ( 'atom' === $feed_type ) {
+			$feed_tags->output_atom_entry();
+		} else {
+			$feed_tags->output_rss2_item();
+		}
 		$output = (string) ob_get_clean();
 
 		wp_reset_postdata();
 
-		$this->assertStringContainsString( '<media:content ', $output );
-		$this->assertStringNotContainsString( '<enclosure ', $output );
-	}
-
-	private function create_image_attachment( int $post_id ): int {
-		$image_path = DIR_TESTDATA . '/images/canola.jpg';
-
-		$this->assertFileExists( $image_path );
-
-		$attachment_id = self::factory()->attachment->create_upload_object( $image_path, $post_id );
-
-		$this->assertGreaterThan( 0, $attachment_id );
-
-		return $attachment_id;
+		return $output;
 	}
 }

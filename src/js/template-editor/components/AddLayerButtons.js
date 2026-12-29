@@ -6,94 +6,66 @@
 
 import { useState } from '@wordpress/element';
 import { Button } from '@wordpress/components';
+import { __ } from '@wordpress/i18n';
+import { iconPlus } from '../../shared/icons';
 
-const { pwsocimgSettings } = window;
-const i18n = pwsocimgSettings?.i18n || {};
-
-const OPTIONS = [
-	{
-		group: i18n.featuredImage || 'Featured Image',
-		items: [
-			{
-				value: 'featured_image',
-				label: i18n.featuredImage || 'Featured Image',
-			},
+const LAYER_GROUPS = [
+	[
+		__( 'Featured Image', 'presswow-socialimage' ),
+		[
+			[
+				'featured_image',
+				__( 'Featured Image', 'presswow-socialimage' ),
+			],
 		],
-	},
-	{
-		group: i18n.text || 'Text',
-		items: [
-			{ value: 'text:title', label: i18n.title || 'Title' },
-			{ value: 'text:date', label: i18n.date || 'Date' },
-			{ value: 'text:author', label: i18n.author || 'Author' },
-			{
-				value: 'text:categories',
-				label: i18n.categories || 'Categories',
-			},
-			{ value: 'text:tags', label: i18n.tags || 'Tags' },
-			{
-				value: 'text:image_headline',
-				label: i18n.imageHeadline || 'Image Headline',
-			},
+	],
+	[
+		__( 'Text', 'presswow-socialimage' ),
+		[
+			[ 'text:title', __( 'Title', 'presswow-socialimage' ) ],
+			[ 'text:date', __( 'Date', 'presswow-socialimage' ) ],
+			[ 'text:author', __( 'Author', 'presswow-socialimage' ) ],
+			[ 'text:categories', __( 'Categories', 'presswow-socialimage' ) ],
+			[ 'text:tags', __( 'Tags', 'presswow-socialimage' ) ],
+			[
+				'text:image_headline',
+				__( 'Image Headline', 'presswow-socialimage' ),
+			],
 		],
-	},
-	{
-		group: i18n.shape || 'Shape',
-		items: [
-			{ value: 'shape:rectangle', label: i18n.rectangle || 'Rectangle' },
-			{ value: 'shape:circle', label: i18n.circle || 'Circle' },
-			{ value: 'shape:line', label: i18n.line || 'Line' },
+	],
+	[
+		__( 'Shape', 'presswow-socialimage' ),
+		[
+			[ 'shape:rectangle', __( 'Rectangle', 'presswow-socialimage' ) ],
+			[ 'shape:circle', __( 'Circle', 'presswow-socialimage' ) ],
+			[ 'shape:line', __( 'Line', 'presswow-socialimage' ) ],
 		],
-	},
-	{
-		group: i18n.image || 'Image',
-		items: [ { value: 'image', label: i18n.addImage || 'Image' } ],
-	},
+	],
+	[
+		__( 'Image', 'presswow-socialimage' ),
+		[ [ 'image', __( 'Add Image', 'presswow-socialimage' ) ] ],
+	],
 ];
 
-export default function AddLayerButtons( {
-	onAddText,
-	onAddShape,
-	onAddImage,
-	onAddFeaturedImage,
-} ) {
+export default function AddLayerButtons( { onAdd } ) {
 	const [ selected, setSelected ] = useState( 'featured_image' );
-
-	const handleAdd = () => {
-		if ( 'featured_image' === selected ) {
-			onAddFeaturedImage();
-			return;
-		}
-
-		if ( 'image' === selected ) {
-			onAddImage();
-			return;
-		}
-
-		const [ category, type ] = selected.split( ':' );
-
-		if ( 'text' === category ) {
-			onAddText( type );
-		} else if ( 'shape' === category ) {
-			onAddShape( type );
-		}
-	};
+	const addLabel = __( 'Add Layer', 'presswow-socialimage' );
 
 	return (
 		<div className="pwsocimg-editor__add-layer">
-			<h3>{ i18n.addLayer || 'Add Layer' }</h3>
+			<h3>{ addLabel }</h3>
 			<div className="pwsocimg-editor__add-layer-row">
 				<select
 					className="pwsocimg-editor__add-layer-select"
-					aria-label={ i18n.addLayer || 'Add Layer' }
+					aria-label={ addLabel }
 					value={ selected }
 					onChange={ ( e ) => setSelected( e.target.value ) }
 				>
-					{ OPTIONS.map( ( group ) => (
-						<optgroup key={ group.group } label={ group.group }>
-							{ group.items.map( ( item ) => (
-								<option key={ item.value } value={ item.value }>
-									{ item.label }
+					{ LAYER_GROUPS.map( ( [ groupLabel, items ] ) => (
+						<optgroup key={ groupLabel } label={ groupLabel }>
+							{ items.map( ( [ value, label ] ) => (
+								<option key={ value } value={ value }>
+									{ label }
 								</option>
 							) ) }
 						</optgroup>
@@ -102,9 +74,9 @@ export default function AddLayerButtons( {
 				<Button
 					className="pwsocimg-editor__add-layer-btn"
 					variant="secondary"
-					icon="plus-alt2"
-					onClick={ handleAdd }
-					label={ i18n.addLayer || 'Add Layer' }
+					icon={ iconPlus }
+					onClick={ () => onAdd( selected ) }
+					label={ addLabel }
 				/>
 			</div>
 		</div>

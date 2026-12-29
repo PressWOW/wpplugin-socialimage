@@ -4,7 +4,7 @@
  * @package
  */
 
-import { useState, useEffect, useCallback } from '@wordpress/element';
+import { useState, useEffect } from '@wordpress/element';
 import {
 	Button,
 	CheckboxControl,
@@ -19,329 +19,189 @@ import PropertyPanel from './components/PropertyPanel';
 import AddLayerButtons from './components/AddLayerButtons';
 import LayerPanel from './components/LayerPanel';
 import ColorControl from './components/ColorControl';
-import './styles/editor.scss';
+import {
+	CANVAS_WIDTH,
+	CANVAS_HEIGHT,
+	LAYER_DEFAULTS,
+	createDefaultConfig,
+	fitToCanvas,
+	generateId,
+	openMediaPicker,
+} from './utils';
+import './styles/editor.css';
 
-const { pwsocimgSettings } = window;
-const i18n = pwsocimgSettings?.i18n || {};
+const titleCase = ( slug ) =>
+	slug
+		.split( '_' )
+		.map( ( w ) => w[ 0 ].toUpperCase() + w.slice( 1 ) )
+		.join( ' ' );
 
-const DEFAULT_FEATURED_IMAGE_LAYER = {
-	type: 'featured_image',
-	visible: true,
-	x: 0,
-	y: 0,
-	width: 1200,
-	height: 630,
-	fit: 'cover',
-	name: 'Featured Image',
-};
-
-const DEFAULT_TEXT_LAYER = {
-	type: 'text',
-	visible: true,
-	x: 50,
-	y: 400,
-	width: 500,
-	height: 80,
-	fontSize: 32,
-	fontFamily: 'Inter',
-	fontWeight: 'bold',
-	fontStyle: 'normal',
-	textDecoration: 'none',
-	color: '#ffffff',
-	textAlign: 'left',
-	verticalAlign: 'top',
-	lineHeight: 1.3,
-	textShadow: false,
-	textShadowColor: '#6a6d71',
-};
-
-const DEFAULT_SHAPE_LAYER = {
-	type: 'shape',
-	visible: true,
-	x: 0,
-	y: 450,
-	width: 1200,
-	height: 180,
-	shapeType: 'rectangle',
-	fillColor: '#000000',
-	strokeColor: '#ffffff',
-	strokeWidth: 0,
-	opacity: 0.7,
-};
-
-const DEFAULT_IMAGE_LAYER = {
-	type: 'image',
-	visible: true,
-	x: 0,
-	y: 0,
-	width: 1200,
-	height: 630,
-	imageId: 0,
-};
-
-function generateId() {
-	return `layer_${ Date.now() }_${ Math.random()
-		.toString( 36 )
-		.slice( 2, 7 ) }`;
-}
-
-/**
- * Default config for new templates — starts with a full-size featured image.
- */
-function createDefaultConfig() {
-	return {
-		backgroundColor: '#000000',
-		layers: [ { ...DEFAULT_FEATURED_IMAGE_LAYER, id: generateId() } ],
-	};
-}
-
-export default function TemplateEditor( { templateId } ) {
+export default function TemplateEditor( { templateId: initialId } ) {
+	const [ templateId, setTemplateId ] = useState( initialId );
 	const [ name, setName ] = useState( '' );
-	const [ config, setConfig ] = useState( createDefaultConfig() );
+	const [ config, setConfig ] = useState( createDefaultConfig );
 	const [ postTypes, setPostTypes ] = useState( [] );
-	const [ availablePostTypes, setAvailablePostTypes ] = useState( [] );
-	const [ fonts, setFonts ] = useState( [] );
+	const [ availablePostTypes, setAvailablePostTypes ] = useState(
+		() => window.pwsocimgSettings?.postTypes || []
+	);
+	const [ fonts, setFonts ] = useState(
+		() => window.pwsocimgSettings?.fonts || []
+	);
 	const [ selectedLayer, setSelectedLayer ] = useState( null );
 	const [ saving, setSaving ] = useState( false );
 	const [ notice, setNotice ] = useState( null );
 	const [ loading, setLoading ] = useState( true );
 
-	// Load template data.
 	useEffect( () => {
-		const loadData = async () => {
+		let cancelled = false;
+		const settings = window.pwsocimgSettings;
+
+		( async () => {
 			try {
-				const [ ptData, fontData ] = await Promise.all( [
-					apiFetch( { path: '/pwsocimg/v1/post-types' } ),
-					apiFetch( { path: '/pwsocimg/v1/fonts' } ),
+				const [ ptData, fontData, template ] = await Promise.all( [
+					settings?.postTypes ||
+						apiFetch( { path: '/pwsocimg/v1/post-types' } ),
+					settings?.fonts ||
+						apiFetch( { path: '/pwsocimg/v1/fonts' } ),
+					initialId
+						? apiFetch( {
+								path: `/pwsocimg/v1/templates/${ initialId }`,
+							} )
+						: null,
 				] );
+				if ( cancelled ) {
+					return;
+				}
 				setAvailablePostTypes( ptData );
 				setFonts( fontData );
-
-				if ( templateId ) {
-					const template = await apiFetch( {
-						path: `/pwsocimg/v1/templates/${ templateId }`,
-					} );
+				if ( template ) {
 					setName( template.title );
 					setConfig( template.config || createDefaultConfig() );
 					setPostTypes( template.post_types || [] );
 				}
 			} catch ( err ) {
-				setNotice( {
-					type: 'error',
-					message: err.message || i18n.error,
-				} );
-			}
-			setLoading( false );
-		};
-		loadData();
-	}, [ templateId ] );
-
-	// Save template.
-	const handleSave = useCallback( async () => {
-		setSaving( true );
-		setNotice( null );
-
-		try {
-			const method = templateId ? 'PUT' : 'POST';
-			const path = templateId
-				? `/pwsocimg/v1/templates/${ templateId }`
-				: '/pwsocimg/v1/templates';
-
-			await apiFetch( {
-				path,
-				method,
-				data: {
-					title: name,
-					config,
-					post_types: postTypes,
-				},
-			} );
-
-			setNotice( { type: 'success', message: i18n.saved || 'Saved!' } );
-		} catch ( err ) {
-			setNotice( { type: 'error', message: err.message || i18n.error } );
-		}
-
-		setSaving( false );
-	}, [ templateId, name, config, postTypes ] );
-
-	// Update background color.
-	const setBackgroundColor = useCallback( ( backgroundColor ) => {
-		setConfig( ( prev ) => ( { ...prev, backgroundColor } ) );
-	}, [] );
-
-	// Append a completed layer and select it.
-	const appendLayer = useCallback( ( layer ) => {
-		setConfig( ( prev ) => ( {
-			...prev,
-			layers: [ ...prev.layers, layer ],
-		} ) );
-		setSelectedLayer( layer.id );
-	}, [] );
-
-	// Add a featured image layer.
-	const addFeaturedImageLayer = useCallback( () => {
-		const id = generateId();
-		const newLayer = {
-			...DEFAULT_FEATURED_IMAGE_LAYER,
-			id,
-		};
-		appendLayer( newLayer );
-	}, [ appendLayer ] );
-
-	// Add a text layer.
-	const addTextLayer = useCallback(
-		( textType ) => {
-			const id = generateId();
-			const newLayer = {
-				...DEFAULT_TEXT_LAYER,
-				id,
-				textType,
-				name: textType
-					.split( '_' )
-					.map( ( w ) => w.charAt( 0 ).toUpperCase() + w.slice( 1 ) )
-					.join( ' ' ),
-			};
-			appendLayer( newLayer );
-		},
-		[ appendLayer ]
-	);
-
-	// Add a shape layer.
-	const addShapeLayer = useCallback(
-		( shapeType ) => {
-			const id = generateId();
-			const newLayer = {
-				...DEFAULT_SHAPE_LAYER,
-				id,
-				shapeType,
-				name:
-					shapeType.charAt( 0 ).toUpperCase() + shapeType.slice( 1 ),
-			};
-			appendLayer( newLayer );
-		},
-		[ appendLayer ]
-	);
-
-	// Add an image layer (opens WP media library).
-	const addImageLayer = useCallback( () => {
-		const frame = wp.media( {
-			title: i18n.addImage || 'Add Image',
-			multiple: false,
-			library: { type: 'image' },
-		} );
-		frame.on( 'select', () => {
-			const attachment = frame
-				.state()
-				.get( 'selection' )
-				.first()
-				.toJSON();
-			const id = generateId();
-
-			// Scale image to fit canvas while preserving aspect ratio.
-			const imgW = attachment.width || 1200;
-			const imgH = attachment.height || 630;
-			const ratio = imgW / imgH;
-			let layerW = imgW;
-			let layerH = imgH;
-
-			if ( layerW > 1200 || layerH > 630 ) {
-				if ( ratio > 1200 / 630 ) {
-					layerW = 1200;
-					layerH = Math.round( 1200 / ratio );
-				} else {
-					layerH = 630;
-					layerW = Math.round( 630 * ratio );
+				if ( ! cancelled ) {
+					setNotice( {
+						type: 'error',
+						message:
+							err.message ||
+							__( 'An error occurred.', 'presswow-socialimage' ),
+					} );
+				}
+			} finally {
+				if ( ! cancelled ) {
+					setLoading( false );
 				}
 			}
+		} )();
 
-			const newLayer = {
-				...DEFAULT_IMAGE_LAYER,
-				id,
-				imageId: attachment.id,
-				name: attachment.title || 'Image',
-				width: layerW,
-				height: layerH,
-			};
-			appendLayer( newLayer );
-		} );
-		frame.open();
-	}, [ appendLayer ] );
+		return () => {
+			cancelled = true;
+		};
+	}, [ initialId ] );
 
-	// Update a layer.
-	const updateLayer = useCallback( ( id, updates ) => {
-		setConfig( ( prev ) => ( {
-			...prev,
-			layers: prev.layers.map( ( l ) =>
-				l.id === id ? { ...l, ...updates } : l
-			),
-		} ) );
-	}, [] );
+	const setLayers = ( fn ) =>
+		setConfig( ( prev ) => ( { ...prev, layers: fn( prev.layers ) } ) );
 
-	// Delete a layer.
-	const deleteLayer = useCallback( ( id ) => {
-		setConfig( ( prev ) => ( {
-			...prev,
-			layers: prev.layers.filter( ( l ) => l.id !== id ),
-		} ) );
-		setSelectedLayer( ( prev ) => ( prev === id ? null : prev ) );
-	}, [] );
+	const appendLayer = ( layer ) => {
+		setLayers( ( list ) => [ ...list, layer ] );
+		setSelectedLayer( layer.id );
+	};
 
-	// Move a layer from one index to another (used by drag-and-drop).
-	const moveLayer = useCallback( ( fromIndex, toIndex ) => {
-		setConfig( ( prev ) => {
-			const layers = [ ...prev.layers ];
-			if ( fromIndex < 0 || fromIndex >= layers.length ) {
-				return prev;
-			}
-			if ( toIndex < 0 || toIndex >= layers.length ) {
-				return prev;
-			}
-			const [ moved ] = layers.splice( fromIndex, 1 );
-			layers.splice( toIndex, 0, moved );
-			return { ...prev, layers };
-		} );
-	}, [] );
-
-	// Toggle layer visibility.
-	const toggleLayerVisibility = useCallback( ( id ) => {
-		setConfig( ( prev ) => ( {
-			...prev,
-			layers: prev.layers.map( ( l ) =>
-				l.id === id ? { ...l, visible: ! l.visible } : l
-			),
-		} ) );
-	}, [] );
-
-	// Change image for an image layer.
-	const changeLayerImage = useCallback(
-		( id ) => {
-			const frame = wp.media( {
-				title: i18n.changeImage || 'Change Image',
-				multiple: false,
-				library: { type: 'image' },
-			} );
-			frame.on( 'select', () => {
-				const attachment = frame
-					.state()
-					.get( 'selection' )
-					.first()
-					.toJSON();
-				updateLayer( id, { imageId: attachment.id } );
-			} );
-			frame.open();
-		},
-		[ updateLayer ]
-	);
-
-	// Toggle post type assignment.
-	const togglePostType = useCallback( ( pt ) => {
-		setPostTypes( ( prev ) =>
-			prev.includes( pt )
-				? prev.filter( ( p ) => p !== pt )
-				: [ ...prev, pt ]
+	const updateLayer = ( id, updates ) =>
+		setLayers( ( list ) =>
+			list.map( ( l ) => ( l.id === id ? { ...l, ...updates } : l ) )
 		);
-	}, [] );
+
+	const deleteLayer = ( id ) => {
+		setLayers( ( list ) => list.filter( ( l ) => l.id !== id ) );
+		setSelectedLayer( ( prev ) => ( prev === id ? null : prev ) );
+	};
+
+	const moveLayer = ( from, to ) =>
+		setLayers( ( list ) => {
+			if (
+				from < 0 ||
+				to < 0 ||
+				from >= list.length ||
+				to >= list.length
+			) {
+				return list;
+			}
+			const next = [ ...list ];
+			next.splice( to, 0, ...next.splice( from, 1 ) );
+			return next;
+		} );
+
+	const handleAddLayer = ( selection ) => {
+		if ( 'image' === selection ) {
+			openMediaPicker(
+				__( 'Add Image', 'presswow-socialimage' ),
+				( attachment ) =>
+					appendLayer( {
+						...LAYER_DEFAULTS.image,
+						id: generateId(),
+						imageId: attachment.id,
+						name:
+							attachment.title ||
+							__( 'Image', 'presswow-socialimage' ),
+						...fitToCanvas(
+							attachment.width || CANVAS_WIDTH,
+							attachment.height || CANVAS_HEIGHT
+						),
+					} )
+			);
+			return;
+		}
+
+		const parts = selection.split( ':' );
+		const base = LAYER_DEFAULTS[ parts[ 0 ] ];
+		if ( ! base ) {
+			return;
+		}
+		const subtypeKey = { text: 'textType', shape: 'shapeType' }[
+			parts[ 0 ]
+		];
+		appendLayer( {
+			...base,
+			id: generateId(),
+			...( subtypeKey
+				? {
+						[ subtypeKey ]: parts[ 1 ],
+						name: titleCase( parts[ 1 ] ),
+					}
+				: {} ),
+		} );
+	};
+
+	const handleSave = async () => {
+		setSaving( true );
+		setNotice( null );
+		try {
+			const saved = await apiFetch( {
+				path: templateId
+					? `/pwsocimg/v1/templates/${ templateId }`
+					: '/pwsocimg/v1/templates',
+				method: templateId ? 'PUT' : 'POST',
+				data: { title: name, config, post_types: postTypes },
+			} );
+			if ( ! templateId && saved?.id ) {
+				setTemplateId( saved.id );
+			}
+			setNotice( {
+				type: 'success',
+				message: __( 'Template saved.', 'presswow-socialimage' ),
+			} );
+		} catch ( err ) {
+			setNotice( {
+				type: 'error',
+				message:
+					err.message ||
+					__( 'An error occurred.', 'presswow-socialimage' ),
+			} );
+		}
+		setSaving( false );
+	};
 
 	if ( loading ) {
 		return (
@@ -354,6 +214,9 @@ export default function TemplateEditor( { templateId } ) {
 	const selectedLayerData = config.layers.find(
 		( l ) => l.id === selectedLayer
 	);
+	const templatesUrl =
+		window.pwsocimgSettings?.templatesUrl ||
+		`${ window.location.origin }/wp-admin/options-general.php?page=pwsocimg-templates`;
 
 	return (
 		<div className="pwsocimg-editor">
@@ -369,22 +232,18 @@ export default function TemplateEditor( { templateId } ) {
 			) }
 
 			<div className="pwsocimg-editor__header">
-				<a
-					href={
-						pwsocimgSettings.templatesUrl ||
-						window.location.origin +
-							'/wp-admin/options-general.php?page=pwsocimg-templates'
-					}
-					className="pwsocimg-editor__back-link"
-				>
-					&larr; { i18n.backToTemplates || 'Back to Templates' }
+				<a href={ templatesUrl } className="pwsocimg-editor__back-link">
+					&larr; { __( 'Back to Templates', 'presswow-socialimage' ) }
 				</a>
 				<div className="pwsocimg-editor__title-row">
 					<input
 						type="text"
 						value={ name }
 						onChange={ ( e ) => setName( e.target.value ) }
-						placeholder={ i18n.addTitle || 'Add title' }
+						placeholder={ __(
+							'Add title',
+							'presswow-socialimage'
+						) }
 						className="pwsocimg-editor__title"
 					/>
 					<Button
@@ -395,8 +254,8 @@ export default function TemplateEditor( { templateId } ) {
 						disabled={ saving || ! name }
 					>
 						{ saving
-							? i18n.saving || 'Saving...'
-							: i18n.save || 'Save Template' }
+							? __( 'Saving…', 'presswow-socialimage' )
+							: __( 'Save Template', 'presswow-socialimage' ) }
 					</Button>
 				</div>
 			</div>
@@ -412,19 +271,22 @@ export default function TemplateEditor( { templateId } ) {
 				</div>
 
 				<div className="pwsocimg-editor__sidebar">
-					<AddLayerButtons
-						onAddText={ addTextLayer }
-						onAddShape={ addShapeLayer }
-						onAddImage={ addImageLayer }
-						onAddFeaturedImage={ addFeaturedImageLayer }
-					/>
+					<AddLayerButtons onAdd={ handleAddLayer } />
 
 					<LayerPanel
 						layers={ config.layers }
 						selectedLayer={ selectedLayer }
 						onSelect={ setSelectedLayer }
 						onMoveLayer={ moveLayer }
-						onToggleVisibility={ toggleLayerVisibility }
+						onToggleVisibility={ ( id ) =>
+							setLayers( ( list ) =>
+								list.map( ( l ) =>
+									l.id === id
+										? { ...l, visible: ! l.visible }
+										: l
+								)
+							)
+						}
 						onDelete={ deleteLayer }
 					/>
 
@@ -436,26 +298,41 @@ export default function TemplateEditor( { templateId } ) {
 								updateLayer( selectedLayerData.id, updates )
 							}
 							onChangeImage={ () =>
-								changeLayerImage( selectedLayerData.id )
+								openMediaPicker(
+									__(
+										'Change Image',
+										'presswow-socialimage'
+									),
+									( att ) =>
+										updateLayer( selectedLayerData.id, {
+											imageId: att.id,
+										} )
+								)
 							}
 						/>
 					) }
 
 					<div className="pwsocimg-editor__bg-color">
-						<h3>{ i18n.backgroundColor || 'Background Color' }</h3>
+						<h3>
+							{ __( 'Background Color', 'presswow-socialimage' ) }
+						</h3>
 						<ColorControl
 							value={ config.backgroundColor || '#000000' }
-							onChange={ setBackgroundColor }
+							onChange={ ( backgroundColor ) =>
+								setConfig( ( prev ) => ( {
+									...prev,
+									backgroundColor,
+								} ) )
+							}
 						/>
 					</div>
 
 					<div className="pwsocimg-editor__post-types">
 						<h3>
-							{ i18n.postTypes ||
-								__(
-									'Assign to Post Types',
-									'presswow-socialimage'
-								) }
+							{ __(
+								'Assign to Post Types',
+								'presswow-socialimage'
+							) }
 						</h3>
 						<Flex direction="column" gap={ 2 } align="stretch">
 							{ availablePostTypes.map( ( pt ) => (
@@ -463,7 +340,15 @@ export default function TemplateEditor( { templateId } ) {
 									key={ pt.name }
 									label={ pt.label }
 									checked={ postTypes.includes( pt.name ) }
-									onChange={ () => togglePostType( pt.name ) }
+									onChange={ () =>
+										setPostTypes( ( prev ) =>
+											prev.includes( pt.name )
+												? prev.filter(
+														( p ) => p !== pt.name
+													)
+												: [ ...prev, pt.name ]
+										)
+									}
 								/>
 							) ) }
 						</Flex>

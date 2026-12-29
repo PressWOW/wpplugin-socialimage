@@ -5,22 +5,22 @@
     "scripts": {
         "build": "wp-scripts build",
         "start": "wp-scripts start",
-        "audit:prod": "npm audit --omit=dev --omit=peer --audit-level=low",
-        "audit:dev": "npm audit --omit=peer --audit-level=low",
-        "lint": "npm run lint:js && npm run lint:css",
-        "lint:js": "wp-scripts lint-js --max-warnings=0 src/js/ assets/js/regenerate-page.js tests/js/ tests/e2e/ jest.config.js playwright.config.js",
-        "lint:css": "wp-scripts lint-style src/js/sidebar-panel/styles/sidebar.scss src/js/template-editor/styles/editor.scss assets/css/settings-page.css assets/css/template-admin.css",
-        "test": "npm run test:js",
+        "audit:prod": "pnpm audit --prod --audit-level=low",
+        "audit:dev": "pnpm audit --audit-level=low",
+        "lint": "pnpm run lint:js && pnpm run lint:css",
+        "lint:js": "wp-scripts lint-js --max-warnings=0 src/js/ assets/js/ tests/js/ tests/e2e/ jest.config.js playwright.config.js",
+        "lint:css": "wp-scripts lint-style src/js/sidebar-panel/styles/sidebar.css src/js/template-editor/styles/editor.css assets/css/template-admin.css",
+        "test": "pnpm run test:js",
         "test:js": "wp-scripts test-unit-jest --passWithNoTests",
         "test:php": "bash bin/run-wp-env-phpunit.sh",
         "test:e2e": "bash bin/run-wp-env-e2e.sh",
         "test:e2e:headed": "bash bin/run-wp-env-e2e.sh --headed",
         "wp-env": "sh -c 'export WP_ENV_HOME=\"${WP_ENV_HOME:-$PWD/.wp-env-home}\"; wp-env \"$@\"' sh",
-        "wp-env:stop": "npm run wp-env -- stop",
-        "wp-env:test:stop": "npm run wp-env -- --config=.wp-env.test.json stop",
-        "wp-env:clean": "npm run wp-env -- destroy && npm run wp-env -- start --update",
-        "wp-env:test:clean": "npm run wp-env -- --config=.wp-env.test.json destroy && npm run wp-env -- --config=.wp-env.test.json start --update",
-        "release:gate": "npm run build --if-present && npm run lint --if-present && npm run test --if-present"
+        "wp-env:stop": "pnpm run wp-env stop",
+        "wp-env:test:stop": "pnpm run wp-env --config=.wp-env.test.json stop",
+        "wp-env:clean": "pnpm run wp-env destroy && pnpm run wp-env start --update",
+        "wp-env:test:clean": "pnpm run wp-env --config=.wp-env.test.json destroy && pnpm run wp-env --config=.wp-env.test.json start --update",
+        "release:gate": "pnpm run --if-present build && pnpm run --if-present lint && pnpm run --if-present test"
     },
     "devDependencies": {
         "@babel/core": "7.29.19",
@@ -47,20 +47,8 @@
         "jest": "30.5.2",
         "jest-environment-jsdom": "30.5.2",
         "react": "18.3.1",
-        "react-dom": "18.3.1"
+        "react-dom": "18.3.1",
+        "prettier": "npm:wp-prettier@3.9.6"
     },
-    "overrides": {
-        "glob": "15.0.0",
-        "isomorphic-git": "1.45.1",
-        "js-yaml": "5.5.0",
-        "katex": "0.19.1",
-        "markdownlint-cli": "0.50.1",
-        "minimatch": "11.0.10",
-        "qs": "6.17.1",
-        "serialize-javascript": "7.1.5",
-        "smol-toml": "1.9.1",
-        "uuid": "11.1.1",
-        "websocket-driver": "0.8.3",
-        "ws": "8.23.1"
-    }
+    "packageManager": "pnpm@12.30.1"
 }

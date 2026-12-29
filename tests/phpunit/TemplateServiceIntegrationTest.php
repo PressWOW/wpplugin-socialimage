@@ -1,6 +1,6 @@
 <?php
 /**
- * Template service integration tests.
+ * Template service and editor cache invalidation integration tests.
  *
  * @package PressWOW\SocialImage\Tests
  */
@@ -22,13 +22,15 @@ final class TemplateServiceIntegrationTest extends PressWOW_SocialImage_Integrat
 		$this->template_service = new Template_Service( new Settings_Repository() );
 	}
 
-	public function test_template_post_type_is_registered_for_rest_backed_storage(): void {
+	public function test_template_post_type_is_private_and_non_rest(): void {
 		$post_type = get_post_type_object( Template_Post_Type::POST_TYPE );
 
 		$this->assertInstanceOf( WP_Post_Type::class, $post_type );
 		$this->assertFalse( $post_type->public );
 		$this->assertFalse( $post_type->show_ui );
 		$this->assertFalse( $post_type->show_in_rest );
+		$this->assertTrue( post_type_supports( Template_Post_Type::POST_TYPE, 'title' ) );
+		$this->assertFalse( post_type_supports( Template_Post_Type::POST_TYPE, 'editor' ) );
 	}
 
 	public function test_create_update_and_fetch_template_round_trips_configuration(): void {
@@ -50,7 +52,6 @@ final class TemplateServiceIntegrationTest extends PressWOW_SocialImage_Integrat
 		$this->assertGreaterThan( 0, $template_id );
 
 		$template = $this->template_service->get_template( $template_id );
-
 		$this->assertIsArray( $template );
 		$this->assertSame( 'Homepage Card', $template['title'] );
 		$this->assertSame( '#123456', $template['config']['backgroundColor'] );
@@ -71,17 +72,20 @@ final class TemplateServiceIntegrationTest extends PressWOW_SocialImage_Integrat
 		);
 
 		$updated = $this->template_service->get_template( $template_id );
-
 		$this->assertIsArray( $updated );
 		$this->assertSame( 'Updated Template', $updated['title'] );
 		$this->assertSame( '#abcdef', $updated['config']['backgroundColor'] );
 		$this->assertSame( array( 'post' ), $updated['post_types'] );
 	}
 
-	public function test_published_template_queries_exclude_drafts_for_editor_options(): void {
+	public function test_published_template_queries_exclude_drafts_and_invalidate_editor_cache(): void {
+		$editor_integration = new Editor_Integration_Service( $this->template_service );
+		$editor_integration->register_hooks();
+
+		$this->assertSame( array( 0 ), wp_list_pluck( $editor_integration->get_bulk_template_options( 'post' ), 'id' ) );
+
 		$published_id = $this->template_service->create_template( 'Published Template', array(), array( 'post' ) );
 		$draft_id     = $this->template_service->create_template( 'Draft Template', array(), array( 'post' ) );
-
 		wp_update_post(
 			array(
 				'ID'          => $draft_id,
@@ -95,18 +99,23 @@ final class TemplateServiceIntegrationTest extends PressWOW_SocialImage_Integrat
 		$this->assertContains( $published_id, wp_list_pluck( $all_for_post, 'id' ) );
 		$this->assertContains( $draft_id, wp_list_pluck( $all_for_post, 'id' ) );
 		$this->assertSame( array( $published_id ), wp_list_pluck( $published_for_post, 'id' ) );
+		$this->assertSame( array( 0, $published_id ), wp_list_pluck( $editor_integration->get_bulk_template_options( 'post' ), 'id' ) );
 
-		$editor_integration = new Editor_Integration_Service( $this->template_service );
-		$options            = $editor_integration->get_bulk_template_options( 'post' );
+		// Reassigning post types and deleting invalidates cached editor options immediately.
+		$this->template_service->update_template( $published_id, array( 'post_types' => array( 'page' ) ) );
+		$this->assertSame( array( 0 ), wp_list_pluck( $editor_integration->get_bulk_template_options( 'post' ), 'id' ) );
 
-		$this->assertSame( 0, $options[0]['id'] );
-		$this->assertContains( $published_id, wp_list_pluck( $options, 'id' ) );
-		$this->assertNotContains( $draft_id, wp_list_pluck( $options, 'id' ) );
+		$this->template_service->update_template( $published_id, array( 'post_types' => array( 'post' ) ) );
+		$this->assertSame( array( 0, $published_id ), wp_list_pluck( $editor_integration->get_bulk_template_options( 'post' ), 'id' ) );
+
+		$this->template_service->delete_template( $published_id );
+		$this->assertSame( array( 0 ), wp_list_pluck( $editor_integration->get_bulk_template_options( 'post' ), 'id' ) );
 	}
 
-	public function test_post_template_resolution_uses_published_override_or_post_type_default(): void {
-		$default_id = $this->template_service->create_template( 'Default Template', array(), array( 'post' ) );
+	public function test_post_template_resolution_validates_cpt_status_and_post_type_assignment(): void {
+		$default_id  = $this->template_service->create_template( 'Default Template', array(), array( 'post' ) );
 		$override_id = $this->template_service->create_template( 'Override Template', array(), array( 'post' ) );
+		$page_tpl    = $this->template_service->create_template( 'Page Only', array(), array( 'page' ) );
 		$draft_id    = $this->template_service->create_template( 'Draft Override', array(), array( 'post' ) );
 		$post_id     = self::factory()->post->create( array( 'post_status' => 'publish' ) );
 
@@ -128,10 +137,29 @@ final class TemplateServiceIntegrationTest extends PressWOW_SocialImage_Integrat
 			)
 		);
 
-		update_post_meta( $post_id, '_pwsocimg_template_id', $draft_id );
-		$this->assertSame( $default_id, $this->template_service->get_template_for_post( $post_id, 'post' ) );
+		// Draft, non-template CPT, and wrong-post-type overrides all fall back to default.
+		foreach ( array( $draft_id, $post_id, $page_tpl ) as $invalid_override ) {
+			update_post_meta( $post_id, '_pwsocimg_template_id', $invalid_override );
+			$this->assertSame( $default_id, $this->template_service->get_template_for_post( $post_id, 'post' ) );
+		}
 
+		// Valid published override wins.
 		update_post_meta( $post_id, '_pwsocimg_template_id', $override_id );
 		$this->assertSame( $override_id, $this->template_service->get_template_for_post( $post_id, 'post' ) );
+
+		// Draft default template is rejected as well.
+		update_post_meta( $post_id, '_pwsocimg_template_id', $draft_id );
+		update_option(
+			Settings_Repository::OPTION,
+			array(
+				'default_templates' => array(
+					array(
+						'post_type' => 'post',
+						'template'  => $draft_id,
+					),
+				),
+			)
+		);
+		$this->assertSame( 0, $this->template_service->get_template_for_post( $post_id, 'post' ) );
 	}
 }

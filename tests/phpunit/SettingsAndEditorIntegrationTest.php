@@ -1,117 +1,89 @@
 <?php
 /**
- * Settings and editor integration tests.
+ * Sidebar REST post meta authorization/sanitization and Bulk Edit hook integration tests.
  *
  * @package PressWOW\SocialImage\Tests
  */
 
 declare( strict_types=1 );
 
-use PressWOW\SocialImage\Admin\Settings_Page;
-use PressWOW\SocialImage\Editor\Sidebar_Panel;
 use PressWOW\SocialImage\Options\Settings_Repository;
-use PressWOW\SocialImage\Services\Editor_Integration_Service;
 use PressWOW\SocialImage\Services\Template_Service;
 
 final class SettingsAndEditorIntegrationTest extends PressWOW_SocialImage_Integration_Test_Case {
 
-	public function test_settings_sanitizer_clamps_values_and_removes_invalid_references(): void {
-		$template_service = new Template_Service( new Settings_Repository() );
-		$template_id      = $template_service->create_template( 'Default Template', array(), array( 'post' ) );
+	public function set_up(): void {
+		parent::set_up();
 
-		$settings  = new Settings_Page();
-		$sanitized = $settings->sanitize(
+		global $wp_rest_server;
+		$wp_rest_server = new WP_REST_Server();
+		do_action( 'rest_api_init' );
+	}
+
+	public function tear_down(): void {
+		global $wp_rest_server;
+		$wp_rest_server = null;
+		wp_set_current_user( 0 );
+
+		parent::tear_down();
+	}
+
+	public function test_rest_post_meta_enforces_per_post_auth_sanitization_and_bulk_edit_hook(): void {
+		// Keep 'post' active for Bulk Edit & meta while disabling auto-gen so readonly _pwsocimg_generated_id stays 0.
+		update_option(
+			Settings_Repository::OPTION,
 			array(
-				'jpeg_quality'       => 250,
-				'twitter_card'       => 'not-a-card',
-				'active_post_types'  => array( 'post', 'attachment', 'missing_post_type', 'post' ),
-				'enabled_post_types' => array( 'post', 'page', 'attachment', 'missing_post_type', 'post' ),
-				'default_templates'  => array(
-					'post'       => $template_id,
-					'attachment' => $template_id,
-					'page'       => 999999,
-				),
-				'custom_fonts'       => array(
-					array(
-						'family_name' => '<b>Acme</b>',
-						'variants'    => array(
-							array(
-								'weight' => '950',
-								'style'  => 'oblique',
-								'file'   => 'https://example.org/acme.ttf',
-							),
-						),
-					),
-					array(
-						'family_name' => '',
-						'variants'    => array(),
-					),
-				),
+				'active_post_types'  => array( 'post' ),
+				'enabled_post_types' => array(),
 			)
 		);
 
-		$this->assertSame( 100, $sanitized['jpeg_quality'] );
-		$this->assertSame( 'summary_large_image', $sanitized['twitter_card'] );
-		$this->assertSame( array( 'post' ), $sanitized['active_post_types'] );
-		$this->assertSame( array( 'post' ), $sanitized['enabled_post_types'] );
-		$this->assertSame(
-			array(
-				array(
-					'post_type' => 'post',
-					'template'  => $template_id,
-				),
-			),
-			$sanitized['default_templates']
-		);
-		$this->assertSame( 'Acme', $sanitized['custom_fonts'][0]['family_name'] );
-		$this->assertSame( '400', $sanitized['custom_fonts'][0]['variants'][0]['weight'] );
-		$this->assertSame( 'normal', $sanitized['custom_fonts'][0]['variants'][0]['style'] );
-	}
-
-	public function test_sidebar_registers_rest_meta_and_bulk_fields_with_validation(): void {
 		$template_service = new Template_Service( new Settings_Repository() );
 		$valid_id         = $template_service->create_template( 'Post Template', array(), array( 'post' ) );
 		$page_only_id     = $template_service->create_template( 'Page Template', array(), array( 'page' ) );
 
-		$author_a = self::factory()->user->create( array( 'role' => 'author' ) );
-		$author_b = self::factory()->user->create( array( 'role' => 'author' ) );
-		$post_id  = self::factory()->post->create(
+		$author_a   = self::factory()->user->create( array( 'role' => 'author' ) );
+		$author_b   = self::factory()->user->create( array( 'role' => 'author' ) );
+		$post_a     = self::factory()->post->create(
 			array(
 				'post_author' => $author_a,
 				'post_status' => 'publish',
 			)
 		);
-
-		$sidebar = new Sidebar_Panel( new Editor_Integration_Service( $template_service ) );
-		$sidebar->register_meta();
-
-		$registered_meta = get_registered_meta_keys( 'post' );
-
-		$this->assertArrayHasKey( '_pwsocimg_template_id', $registered_meta );
-		$this->assertArrayHasKey( '_pwsocimg_headline', $registered_meta );
-		$this->assertArrayHasKey( '_pwsocimg_generated_id', $registered_meta );
-
-		$other_post = self::factory()->post->create(
+		$post_b     = self::factory()->post->create(
 			array(
 				'post_author' => $author_b,
 				'post_status' => 'publish',
 			)
 		);
 
+		// Author A can update own post meta (and headline HTML is stripped), but cannot edit Author B's post.
 		wp_set_current_user( $author_a );
-		$this->assertTrue( (bool) call_user_func( $registered_meta['_pwsocimg_template_id']['auth_callback'], true, '_pwsocimg_template_id', $post_id ) );
-		$this->assertFalse( (bool) call_user_func( $registered_meta['_pwsocimg_template_id']['auth_callback'], true, '_pwsocimg_template_id', $other_post ) );
-		$this->assertFalse( (bool) call_user_func( $registered_meta['_pwsocimg_headline']['auth_callback'], true, '_pwsocimg_headline', $other_post ) );
-		$this->assertFalse( (bool) call_user_func( $registered_meta['_pwsocimg_generated_id']['auth_callback'], true, '_pwsocimg_generated_id', $post_id ) );
 
-		wp_set_current_user( $author_b );
-		$this->assertTrue( (bool) call_user_func( $registered_meta['_pwsocimg_template_id']['auth_callback'], true, '_pwsocimg_template_id', $other_post ) );
-		$this->assertTrue( (bool) call_user_func( $registered_meta['_pwsocimg_headline']['auth_callback'], true, '_pwsocimg_headline', $other_post ) );
-		$this->assertFalse( (bool) call_user_func( $registered_meta['_pwsocimg_generated_id']['auth_callback'], true, '_pwsocimg_generated_id', $other_post ) );
+		$own_req = new WP_REST_Request( 'POST', '/wp/v2/posts/' . $post_a );
+		$own_req->set_param(
+			'meta',
+			array(
+				'_pwsocimg_template_id'  => $valid_id,
+				'_pwsocimg_headline'     => '<script>alert(1)</script>Clean Headline',
+				'_pwsocimg_generated_id' => 12345,
+			)
+		);
+		$own_res = rest_do_request( $own_req );
+		$this->assertSame( 200, $own_res->get_status() );
+		$this->assertSame( $valid_id, (int) get_post_meta( $post_a, '_pwsocimg_template_id', true ) );
+		$this->assertSame( 'Clean Headline', get_post_meta( $post_a, '_pwsocimg_headline', true ) );
+		$this->assertSame( 0, (int) get_post_meta( $post_a, '_pwsocimg_generated_id', true ) );
+
+		$other_req = new WP_REST_Request( 'POST', '/wp/v2/posts/' . $post_b );
+		$other_req->set_param( 'meta', array( '_pwsocimg_headline' => 'Hijacked' ) );
+		$this->assertSame( 403, rest_do_request( $other_req )->get_status() );
+		$this->assertSame( '', get_post_meta( $post_b, '_pwsocimg_headline', true ) );
+
 		wp_set_current_user( 0 );
 
-		$fields = $sidebar->register_bulk_fields( array(), 'post' );
-
+		// Wired PressWOW Bulk Edit hook registers fields for active post types and skips inactive ones.
+		$fields = apply_filters( 'pwbulk_register_fields', array(), 'post' );
 		$this->assertCount( 2, $fields );
 		$this->assertSame( '_pwsocimg_headline', $fields[0]['key'] );
 		$this->assertSame( '_pwsocimg_template_id', $fields[1]['key'] );
@@ -120,12 +92,10 @@ final class SettingsAndEditorIntegrationTest extends PressWOW_SocialImage_Integr
 		$this->assertArrayNotHasKey( (string) $page_only_id, $fields[1]['options'] );
 
 		$validate = $fields[1]['validate'];
+		$this->assertTrue( $validate( $valid_id, $post_a ) );
+		$this->assertTrue( $validate( 0, $post_a ) );
+		$this->assertWPError( $validate( $page_only_id, $post_a ) );
 
-		$this->assertTrue( $validate( $valid_id, $post_id ) );
-		$this->assertTrue( $validate( 0, $post_id ) );
-		$this->assertWPError( $validate( $page_only_id, $post_id ) );
-
-		$inactive_page_fields = $sidebar->register_bulk_fields( array(), 'page' );
-		$this->assertSame( array(), $inactive_page_fields );
+		$this->assertSame( array(), apply_filters( 'pwbulk_register_fields', array(), 'page' ) );
 	}
 }

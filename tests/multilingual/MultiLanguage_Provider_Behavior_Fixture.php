@@ -24,10 +24,6 @@ final class PWSOCIMG_MultiLanguage_Provider_Behavior_Fixture implements PWSOCIMG
 		return function_exists( 'pwmlang_get_post_language' );
 	}
 
-	public function other_provider_is_active(): bool {
-		return function_exists( 'pll_get_post_language' );
-	}
-
 	public function translations( int $attachment_id ): array {
 		return array_map( 'intval', pwmlang_get_post_translations( $attachment_id ) );
 	}

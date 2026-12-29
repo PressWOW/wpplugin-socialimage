@@ -53,4 +53,11 @@ abstract class PressWOW_SocialImage_Integration_Test_Case extends WP_UnitTestCas
 
 		parent::tear_down();
 	}
+
+	protected function create_image_attachment( int $post_id ): int {
+		$attachment_id = self::factory()->attachment->create_upload_object( DIR_TESTDATA . '/images/canola.jpg', $post_id );
+		$this->assertGreaterThan( 0, $attachment_id );
+
+		return $attachment_id;
+	}
 }

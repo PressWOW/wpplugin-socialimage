@@ -5,9 +5,10 @@
  */
 
 import { registerPlugin } from '@wordpress/plugins';
+import { iconImage } from '../shared/icons';
 import SocialImageSidebar from './SocialImageSidebar';
 
 registerPlugin( 'pwsocimg-sidebar', {
 	render: SocialImageSidebar,
-	icon: 'format-image',
+	icon: iconImage,
 } );

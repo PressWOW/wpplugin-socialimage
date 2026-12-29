@@ -14,8 +14,6 @@ interface PWSOCIMG_Provider_Behavior_Fixture {
 
 	public function selected_provider_is_active(): bool;
 
-	public function other_provider_is_active(): bool;
-
 	/** @return array<string, int> */
 	public function translations( int $attachment_id ): array;
 

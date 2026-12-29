@@ -19,7 +19,7 @@
 
 declare( strict_types=1 );
 
-// Prevent direct access.
+use PressWOW\SocialImage\Generated\Plugin_Kernel;
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
@@ -33,77 +33,22 @@ define( 'PWSOCIMG_BASENAME', plugin_basename( __FILE__ ) );
 
 require_once PWSOCIMG_PATH . 'src/Generated/Plugin_Kernel.php';
 
-/**
- * Check the product-specific GD requirement.
- *
- * @return bool True when GD is available.
- */
-function pwsocimg_check_product_requirements(): bool {
-	if ( extension_loaded( 'gd' ) ) {
-		return true;
-	}
-
+if ( extension_loaded( 'gd' ) ) {
+	Plugin_Kernel::register_hooks();
+} else {
+	// Keep updates available while rendering is disabled.
+	add_action( 'init', array( Plugin_Kernel::class, 'init_update_checker' ), 10, 0 );
 	add_action(
 		'admin_notices',
 		static function (): void {
-			printf(
-				'<div class="notice notice-error"><p>%s</p></div>',
-				esc_html__( 'PressWOW Social Image requires the PHP GD extension.', 'presswow-socialimage' )
+			wp_admin_notice(
+				esc_html__( 'PressWOW Social Image requires the PHP GD extension.', 'presswow-socialimage' ),
+				array( 'type' => 'error' )
 			);
 		}
 	);
-
-	return false;
 }
-
-/**
- * Check plugin requirements.
- *
- * @return bool True if requirements are met.
- */
-function pwsocimg_check_requirements(): bool {
-	return \PressWOW\SocialImage\Generated\Plugin_Kernel::check_requirements( 'pwsocimg_check_product_requirements' );
-}
-
-/**
- * Load Composer autoloader.
- *
- * @return bool True if autoloader loaded successfully.
- */
-function pwsocimg_load_autoloader(): bool {
-	return \PressWOW\SocialImage\Generated\Plugin_Kernel::load_autoloader();
-}
-
-/**
- * Initialize the plugin.
- *
- * @return void
- */
-function pwsocimg_init(): void {
-	\PressWOW\SocialImage\Generated\Plugin_Kernel::boot( null, 'pwsocimg_check_product_requirements' );
-}
-add_action( 'plugins_loaded', 'pwsocimg_init' );
-
-/**
- * Initialize the generated PressWOW Console update client.
- *
- * @return void
- */
-function pwsocimg_init_update_checker(): void {
-	\PressWOW\SocialImage\Generated\Plugin_Kernel::init_update_checker();
-}
-add_action( 'init', 'pwsocimg_init_update_checker' );
-
-/**
- * Plugin activation hook.
- *
- * Intentionally a no-op because the plugin registers no public rewrite rules
- * or scheduled cron hooks.
- *
- * @return void
- */
-function pwsocimg_activate(): void {
-}
+Plugin_Kernel::register_lifecycle_hooks( null, null );
 
 /**
  * Identify attachments that are internal to PressWOW Social Image.
@@ -144,51 +89,3 @@ function pwsocimg_should_translate_attachment( mixed $translate, mixed $attachme
 	return ! pwsocimg_is_internal_attachment( (int) $attachment_id, $post_data );
 }
 add_filter( 'pwmlang_should_translate_attachment', 'pwsocimg_should_translate_attachment', 10, 3 );
-
-/**
- * Suppress Polylang media duplication for font file uploads.
- *
- * Polylang Pro duplicates every new attachment across languages via
- * the `add_attachment` hook. Font files are internal to this plugin
- * and must not be duplicated. This callback runs first during the
- * successfully inserted font's own lifecycle, empties only that active
- * hook dispatch, and restores the global hook immediately. Failed inserts
- * never reach it, and nested attachment inserts retain their own lifecycle.
- *
- * @param mixed $attachment_id Attachment post ID.
- * @return void
- */
-function pwsocimg_suppress_font_attachment_callbacks( mixed $attachment_id ): void {
-	if ( ! is_numeric( $attachment_id ) ) {
-		return;
-	}
-
-	$id = (int) $attachment_id;
-	if ( $id <= 0 || 'font/sfnt' !== get_post_mime_type( $id ) ) {
-		return;
-	}
-
-	global $wp_filter;
-	if ( ! isset( $wp_filter['add_attachment'] ) || ! is_object( $wp_filter['add_attachment'] ) ) {
-		return;
-	}
-
-	$saved = clone $wp_filter['add_attachment'];
-	remove_all_actions( 'add_attachment' );
-	// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- The active dispatch remains empty while future and nested attachment lifecycles use the restored callbacks.
-	$wp_filter['add_attachment'] = $saved;
-}
-add_action( 'add_attachment', 'pwsocimg_suppress_font_attachment_callbacks', PHP_INT_MIN, 1 );
-
-/**
- * Plugin deactivation hook.
- *
- * Intentionally a no-op because the plugin registers no public rewrite rules
- * or scheduled cron hooks.
- *
- * @return void
- */
-function pwsocimg_deactivate(): void {
-}
-
-\PressWOW\SocialImage\Generated\Plugin_Kernel::register_lifecycle_hooks( 'pwsocimg_activate', 'pwsocimg_deactivate' );

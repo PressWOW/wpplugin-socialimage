@@ -8,7 +8,7 @@ module.exports = {
 		? {
 				...baseConfig.webServer,
 				command:
-					'npm run wp-env -- --config=.wp-env.test.json start --update',
+					'pnpm run wp-env --config=.wp-env.test.json start --update',
 				port: 8939,
 			}
 		: undefined,

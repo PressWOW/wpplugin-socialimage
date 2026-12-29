@@ -27,7 +27,7 @@ All three parameters are integers. Treat the attachment ID as replaceable becaus
 
 ### `pwmlang_should_translate_attachment`
 
-Returns `false` for internal attachments marked with `_pwsocimg_generated=1` or uploaded custom fonts with canonical MIME type `font/sfnt`. Incoming decisions on ordinary media and earlier `false` decisions are preserved unchanged.
+Returns `false` for internal attachments marked with `_pwsocimg_generated=1` (written via `meta_input` during insert so `add_attachment` consumers observe it immediately) or uploaded custom fonts with canonical MIME type `font/sfnt`. Incoming decisions on ordinary media and earlier `false` decisions are preserved unchanged.
 
 ### `pwsocimg_excluded_post_types`
 
@@ -91,4 +91,4 @@ Internal post metadata `_pwsocimg_hash` (cache signature) and `_pwsocimg_generat
 ## Optional PressWOW Integrations
 
 - PressWOW Bulk Edit: hooks `pwbulk_register_fields` on active post types to expose `_pwsocimg_headline` (`text`) and `_pwsocimg_template_id` (`select`, `0` = Use default; validated against templates assigned to the post type).
-- PressWOW AI: headline generation in Bulk Edit and Gutenberg sidebar (`window.pwai.FieldButton`, optional `pwai-gutenberg` dependency, `pwsocimgSidebar.aiAvailable`, `pwsocimgSidebar.autoGenerate`) points to `/plugins/presswow-socialimage/prompt-templates/field-image-headline`.
+- PressWOW AI: headline generation in Bulk Edit and Gutenberg sidebar (`window.pwai.FieldButton`, optional `pwai-gutenberg` dependency, native JSON booleans `window.pwsocimgSidebar.aiAvailable` and `window.pwsocimgSidebar.autoGenerate`) points to `/plugins/presswow-socialimage/prompt-templates/field-image-headline`.

@@ -15,15 +15,15 @@
 	min-width: 20px;
 	height: 20px;
 	color: var(--wpds-color-foreground-content-neutral-weak);
+}
 
-	svg {
-		width: 16px;
-		height: 16px;
-	}
+.pwsocimg-sidebar__regenerate.components-button svg {
+	width: 16px;
+	height: 16px;
+}
 
-	&:hover {
-		color: var(--wpds-color-foreground-content-neutral);
-	}
+.pwsocimg-sidebar__regenerate.components-button:hover {
+	color: var(--wpds-color-foreground-content-neutral);
 }
 
 .pwsocimg-sidebar__preview-image {
@@ -50,14 +50,14 @@
 	display: flex;
 	align-items: flex-start;
 	gap: 6px;
+}
 
-	.pwsocimg-sidebar__headline-input {
-		flex: 1 1 auto;
-		min-width: 0;
-	}
+.pwsocimg-sidebar__headline-input {
+	flex: 1 1 auto;
+	min-width: 0;
+}
 
-	.pwsocimg-sidebar__ai-button {
-		flex: 0 0 auto;
-		margin-top: 26px; /* align 32px button vertically with 40px WP 7.2 input */
-	}
+.pwsocimg-sidebar__ai-button {
+	flex: 0 0 auto;
+	margin-top: 26px; /* align 32px button vertically with 40px WP 7.2 input */
 }

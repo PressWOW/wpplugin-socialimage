@@ -18,22 +18,11 @@ use WP_Error;
  */
 final class Abilities_Registrar {
 
-	/**
-	 * Constructor.
-	 *
-	 * @param Template_Service $template_service Template CRUD service.
-	 * @param Image_Generator  $image_generator  Image generator service.
-	 */
 	public function __construct(
 		private readonly Template_Service $template_service,
 		private readonly Image_Generator $image_generator,
 	) {}
 
-	/**
-	 * Register the PressWOW Social Image ability category.
-	 *
-	 * @return void
-	 */
 	public static function register_categories(): void {
 		wp_register_ability_category(
 			'presswow-socialimage',
@@ -44,38 +33,44 @@ final class Abilities_Registrar {
 		);
 	}
 
-	/**
-	 * Register PressWOW Social Image abilities.
-	 *
-	 * @return void
-	 */
 	public function register_abilities(): void {
+		$obj  = static fn( array $properties, array $extra = array() ): array => array(
+			'type'                 => 'object',
+			'properties'           => $properties,
+			'additionalProperties' => false,
+		) + $extra;
+		$meta = static fn( bool $is_readonly ): array => array(
+			'annotations'  => array(
+				'readonly'    => $is_readonly,
+				'destructive' => false,
+				'idempotent'  => true,
+			),
+			'public'       => true,
+			'show_in_rest' => true,
+		);
+
 		wp_register_ability(
 			'presswow-socialimage/list-templates',
 			array(
 				'label'                 => __( 'List Social Image Templates', 'presswow-socialimage' ),
 				'description'           => __( 'Returns configured social image templates, optionally filtered by post type.', 'presswow-socialimage' ),
 				'category'              => 'presswow-socialimage',
-				'input_schema'          => array(
-					'type'                 => 'object',
-					'properties'           => array(
+				'input_schema'          => $obj(
+					array(
 						'post_type' => array(
 							'type'        => 'string',
 							'default'     => '',
 							'description' => __( 'Optional post type slug filter.', 'presswow-socialimage' ),
 						),
 					),
-					'additionalProperties' => false,
-					'default'              => array(),
+					array( 'default' => array() )
 				),
-				'output_schema'         => array(
-					'type'                 => 'object',
-					'properties'           => array(
+				'output_schema'         => $obj(
+					array(
 						'templates' => array(
 							'type'  => 'array',
-							'items' => array(
-								'type'                 => 'object',
-								'properties'           => array(
+							'items' => $obj(
+								array(
 									'id'          => array( 'type' => 'integer' ),
 									'title'       => array( 'type' => 'string' ),
 									'status'      => array( 'type' => 'string' ),
@@ -84,24 +79,14 @@ final class Abilities_Registrar {
 										'items' => array( 'type' => 'string' ),
 									),
 									'layer_count' => array( 'type' => 'integer' ),
-								),
-								'additionalProperties' => false,
+								)
 							),
 						),
-					),
-					'additionalProperties' => false,
+					)
 				),
 				'execute_callback'      => array( $this, 'execute_list_templates' ),
 				'required_capabilities' => array( 'edit_posts' ),
-				'meta'                  => array(
-					'annotations'  => array(
-						'readonly'    => true,
-						'destructive' => false,
-						'idempotent'  => true,
-					),
-					'public'       => true,
-					'show_in_rest' => true,
-				),
+				'meta'                  => $meta( true ),
 			)
 		);
 
@@ -111,9 +96,8 @@ final class Abilities_Registrar {
 				'label'                 => __( 'Regenerate Post Social Image', 'presswow-socialimage' ),
 				'description'           => __( 'Generates a fresh social image attachment for a post.', 'presswow-socialimage' ),
 				'category'              => 'presswow-socialimage',
-				'input_schema'          => array(
-					'type'                 => 'object',
-					'properties'           => array(
+				'input_schema'          => $obj(
+					array(
 						'post_id'     => array(
 							'type'        => 'integer',
 							'minimum'     => 1,
@@ -129,95 +113,61 @@ final class Abilities_Registrar {
 							'description' => __( 'Optional headline override.', 'presswow-socialimage' ),
 						),
 					),
-					'required'             => array( 'post_id' ),
-					'additionalProperties' => false,
+					array( 'required' => array( 'post_id' ) )
 				),
-				'output_schema'         => array(
-					'type'                 => 'object',
-					'properties'           => array(
+				'output_schema'         => $obj(
+					array(
 						'success'       => array( 'type' => 'boolean' ),
 						'post_id'       => array( 'type' => 'integer' ),
 						'template_id'   => array( 'type' => 'integer' ),
 						'attachment_id' => array( 'type' => 'integer' ),
 						'image_url'     => array( 'type' => 'string' ),
-					),
-					'additionalProperties' => false,
+					)
 				),
 				'execute_callback'      => array( $this, 'execute_regenerate_image' ),
 				'permission_callback'   => array( $this, 'check_regenerate_permission' ),
 				'required_capabilities' => array( 'edit_posts' ),
-				'meta'                  => array(
-					'annotations'  => array(
-						'readonly'    => false,
-						'destructive' => false,
-						'idempotent'  => true,
-					),
-					'public'       => true,
-					'show_in_rest' => true,
-				),
+				'meta'                  => $meta( false ),
 			)
 		);
 	}
 
-	/**
-	 * Execute callback for `presswow-socialimage/list-templates`.
-	 *
-	 * @param mixed $input Validated ability input.
-	 * @return array{templates: list<array{id: int, title: string, status: string, post_types: list<string>, layer_count: int}>}
-	 */
+	/** @return array{templates: list<array{id: int, title: string, status: string, post_types: list<string>, layer_count: int}>} */
 	public function execute_list_templates( mixed $input = array() ): array {
 		$input_data = is_array( $input ) ? $input : array();
-		$raw_type   = is_string( $input_data['post_type'] ?? null ) ? $input_data['post_type'] : '';
-		$post_type  = sanitize_key( $raw_type );
-
-		$templates = '' !== $post_type
+		$post_type  = is_string( $input_data['post_type'] ?? null ) ? sanitize_key( $input_data['post_type'] ) : '';
+		$templates  = '' !== $post_type
 		? $this->template_service->get_templates_for_post_type( $post_type )
 		: $this->template_service->get_templates();
 
-		$result = array();
-		foreach ( $templates as $template ) {
-			$layers     = $template['config']['layers'] ?? array();
-			$post_types = array_values( array_filter( $template['post_types'], 'is_string' ) );
-			$result[]   = array(
-				'id'          => (int) $template['id'],
-				'title'       => (string) $template['title'],
-				'status'      => (string) $template['status'],
-				'post_types'  => $post_types,
-				'layer_count' => is_array( $layers ) ? count( $layers ) : 0,
-			);
-		}
-
-		return array( 'templates' => $result );
+		return array(
+			'templates' => array_map(
+				static fn( array $template ): array => array(
+					'id'          => (int) $template['id'],
+					'title'       => (string) $template['title'],
+					'status'      => (string) $template['status'],
+					'post_types'  => array_values( array_filter( $template['post_types'], 'is_string' ) ),
+					'layer_count' => is_array( $template['config']['layers'] ?? null ) ? count( $template['config']['layers'] ) : 0,
+				),
+				$templates
+			),
+		);
 	}
 
-	/**
-	 * Check per-post editing capability for `presswow-socialimage/regenerate-image`.
-	 *
-	 * @param mixed $input Validated input array or null during discovery.
-	 * @return bool
-	 */
 	public function check_regenerate_permission( mixed $input = null ): bool {
-		if ( is_array( $input ) && isset( $input['post_id'] ) ) {
-			return current_user_can( 'edit_post', absint( $input['post_id'] ) );
-		}
-
-		return current_user_can( 'edit_posts' );
+		return ( is_array( $input ) && isset( $input['post_id'] ) )
+		? current_user_can( 'edit_post', absint( $input['post_id'] ) )
+		: current_user_can( 'edit_posts' );
 	}
 
-	/**
-	 * Execute callback for `presswow-socialimage/regenerate-image`.
-	 *
-	 * @param mixed $input Validated ability input.
-	 * @return array{success: bool, post_id: int, template_id: int, attachment_id: int, image_url: string}|WP_Error
-	 */
+	/** @return array{success: bool, post_id: int, template_id: int, attachment_id: int, image_url: string}|WP_Error */
 	public function execute_regenerate_image( mixed $input ): array|WP_Error {
-		$input_data  = is_array( $input ) ? $input : array();
-		$post_id     = absint( $input_data['post_id'] ?? 0 );
-		$template_id = array_key_exists( 'template_id', $input_data ) ? absint( $input_data['template_id'] ) : null;
-		$headline    = array_key_exists( 'headline', $input_data ) && is_string( $input_data['headline'] )
-		? $input_data['headline']
-		: null;
+		$data = is_array( $input ) ? $input : array();
 
-		return $this->image_generator->regenerate_for_post( $post_id, $template_id, $headline );
+		return $this->image_generator->regenerate_for_post(
+			absint( $data['post_id'] ?? 0 ),
+			array_key_exists( 'template_id', $data ) ? absint( $data['template_id'] ) : null,
+			array_key_exists( 'headline', $data ) && is_string( $data['headline'] ) ? $data['headline'] : null
+		);
 	}
 }

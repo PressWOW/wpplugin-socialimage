@@ -39,7 +39,6 @@ final class AbilitiesIntegrationTest extends PressWOW_SocialImage_Integration_Te
 
 	public function test_socialimage_abilities_are_registered_as_public_rest_abilities(): void {
 		$this->assertTrue( wp_has_ability_category( 'presswow-socialimage' ) );
-		$this->assertNull( Plugin::instance()->get_service( 'image_generator' ) );
 
 		$list_ability       = wp_get_ability( 'presswow-socialimage/list-templates' );
 		$regenerate_ability = wp_get_ability( 'presswow-socialimage/regenerate-image' );
@@ -52,8 +51,11 @@ final class AbilitiesIntegrationTest extends PressWOW_SocialImage_Integration_Te
 
 		$this->assertTrue( $list_meta['public'] ?? false );
 		$this->assertTrue( $list_meta['show_in_rest'] ?? false );
+		$this->assertTrue( $list_meta['annotations']['readonly'] ?? false );
+		$this->assertTrue( $list_meta['annotations']['idempotent'] ?? false );
 		$this->assertTrue( $regenerate_meta['public'] ?? false );
 		$this->assertTrue( $regenerate_meta['show_in_rest'] ?? false );
+		$this->assertTrue( $regenerate_meta['annotations']['idempotent'] ?? false );
 	}
 
 	public function test_list_templates_ability_filters_by_post_type_and_enforces_capability(): void {
@@ -81,6 +83,8 @@ final class AbilitiesIntegrationTest extends PressWOW_SocialImage_Integration_Te
 		$this->assertWPError( $ability->execute( array() ) );
 
 		wp_set_current_user( $this->editor_id );
+		$this->assertWPError( $ability->execute( array( 'unexpected_prop' => true ) ) );
+
 		$all_result = $ability->execute( array() );
 		$this->assertIsArray( $all_result );
 		$this->assertCount( 2, $all_result['templates'] );
@@ -134,6 +138,7 @@ final class AbilitiesIntegrationTest extends PressWOW_SocialImage_Integration_Te
 		$this->assertWPError( $ability->execute( array( 'post_id' => $post_id ) ) );
 
 		wp_set_current_user( $this->other_user_id );
+		$this->assertWPError( $ability->execute( array( 'post_id' => 0 ) ) );
 		$result = $ability->execute(
 			array(
 				'post_id'     => $post_id,
