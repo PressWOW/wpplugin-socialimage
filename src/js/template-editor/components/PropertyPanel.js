@@ -135,12 +135,15 @@ export default function PropertyPanel( {
 							key={ key }
 							label={ label }
 							type="number"
-							value={ String( layer[ key ] ) }
-							onChange={ ( v ) =>
+							value={ String( layer[ key ] ?? fallback ) }
+							onChange={ ( v ) => {
+								const parsed = parseInt( v, 10 );
 								onChange( {
-									[ key ]: parseInt( v, 10 ) || fallback,
-								} )
-							}
+									[ key ]: Number.isNaN( parsed )
+										? fallback
+										: parsed,
+								} );
+							} }
 						/>
 					) ) }
 				</div>

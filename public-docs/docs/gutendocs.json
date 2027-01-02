@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "siteTitle": "PressWOW Social Image Docs",
+  "siteTagline": "Documentation for PressWOW Social Image",
+  "siteUrl": "https://plugins.presswow.com/docs/socialimage/",
+  "theme": "presswow-docs",
+  "postTypes": {
+    "pages": {
+      "titlePattern": "%title% (| %parent%) | %site-title%"
+    }
+  },
+  "defaults": {
+    "feed": true
+  }
+}

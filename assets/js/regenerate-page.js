@@ -167,13 +167,13 @@
 				offset = data.processed;
 				done = Boolean( data.done );
 			}
+			doneBox.classList.add( 'is-visible' );
 		} catch ( err ) {
 			statusEl.textContent = `${ i18n.errorPrefix || 'Error:' } ${
 				err.message
 			}`;
 		} finally {
 			setBusy( false );
-			doneBox.classList.add( 'is-visible' );
 		}
 	} );
 } )();

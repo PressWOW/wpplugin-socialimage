@@ -11,6 +11,12 @@ use PressWOW\SocialImage\Frontend\Feed_Tags;
 use PressWOW\SocialImage\Frontend\Image_Data_Resolver;
 use PressWOW\SocialImage\Frontend\Meta_Tags;
 use PressWOW\SocialImage\Options\Settings_Repository;
+use PressWOW\SocialImage\Services\Font_Resolver;
+use PressWOW\SocialImage\Services\Hash_Service;
+use PressWOW\SocialImage\Services\Image_Generator;
+use PressWOW\SocialImage\Services\Shape_Renderer;
+use PressWOW\SocialImage\Services\Template_Service;
+use PressWOW\SocialImage\Services\Text_Renderer;
 
 final class FrontendImageOutputIntegrationTest extends PressWOW_SocialImage_Integration_Test_Case {
 
@@ -188,6 +194,72 @@ final class FrontendImageOutputIntegrationTest extends PressWOW_SocialImage_Inte
 
 		$this->assertSame( '', $empty );
 		$this->assertSame( 0, $thumbnail_reads );
+	}
+
+	public function test_oembed_rest_endpoint_returns_generated_social_image_without_frontend_wp_action(): void {
+		$settings  = new Settings_Repository();
+		$templates = new Template_Service( $settings );
+		$generator = new Image_Generator(
+			new Text_Renderer( new Font_Resolver( $settings ) ),
+			new Shape_Renderer(),
+			new Hash_Service( $settings ),
+			$templates,
+			$settings
+		);
+
+		$template_id = $templates->create_template(
+			'oEmbed REST Template',
+			array(
+				'backgroundColor' => '#223344',
+				'layers'          => array(
+					array(
+						'type'      => 'shape',
+						'visible'   => true,
+						'shapeType' => 'rectangle',
+						'x'         => 0,
+						'y'         => 0,
+						'width'     => 1200,
+						'height'    => 630,
+						'fillColor' => '#223344',
+						'opacity'   => 1,
+					),
+				),
+			),
+			array( 'post' )
+		);
+
+		$post_id     = self::factory()->post->create(
+			array(
+				'post_status' => 'publish',
+				'post_title'  => 'oEmbed REST Post',
+			)
+		);
+		$featured_id = $this->create_image_attachment( $post_id );
+		set_post_thumbnail( $post_id, $featured_id );
+
+		$generated_id = $generator->generate( $post_id, $template_id );
+		$this->assertIsInt( $generated_id );
+		$generated_url = wp_get_attachment_url( $generated_id );
+		$this->assertIsString( $generated_url );
+
+		global $wp_rest_server;
+		$wp_rest_server = new WP_REST_Server();
+		try {
+			do_action( 'rest_api_init' );
+
+			$request = new WP_REST_Request( 'GET', '/oembed/1.0/embed' );
+			$request->set_param( 'url', get_permalink( $post_id ) );
+			$response = rest_do_request( $request );
+			$data     = $response->get_data();
+
+			$this->assertSame( 200, $response->get_status() );
+			$this->assertIsArray( $data );
+			$this->assertSame( $generated_url, $data['thumbnail_url'] ?? null );
+			$this->assertSame( 1200, $data['thumbnail_width'] ?? null );
+			$this->assertSame( 630, $data['thumbnail_height'] ?? null );
+		} finally {
+			$wp_rest_server = null;
+		}
 	}
 
 	public function test_feed_tags_emit_rss2_and_atom_and_respect_native_enclosure_password_and_filters(): void {

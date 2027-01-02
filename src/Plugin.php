@@ -101,6 +101,7 @@ final class Plugin {
 		$this->service( 'preview_controller', static fn(): Preview_Controller => new Preview_Controller( $generator ) )->register_routes();
 		$this->service( 'regenerate_controller', static fn(): Regenerate_Controller => new Regenerate_Controller( $generator, $templates, $settings ) )->register_routes();
 		$this->service( 'generated_media_guard', static fn(): Generated_Media_Guard => new Generated_Media_Guard() )->register_rest_hooks();
+		$this->meta_tags()->register_oembed_hooks();
 	}
 
 	public function register_abilities(): void {
@@ -108,10 +109,10 @@ final class Plugin {
 	}
 
 	public function register_frontend_hooks(): void {
-		$resolver = $this->service( 'image_data_resolver', static fn(): Image_Data_Resolver => new Image_Data_Resolver() );
+		$resolver = $this->image_data_resolver();
 		$resolver->register_hooks();
 		$this->service( 'feed_tags', static fn(): Feed_Tags => new Feed_Tags( $resolver ) )->register_hooks();
-		$this->service( 'meta_tags', fn(): Meta_Tags => new Meta_Tags( $this->settings_repository(), $resolver ) )->register_hooks();
+		$this->meta_tags()->register_hooks();
 	}
 
 	/** Allow TTF font uploads only for administrators (`manage_options`). */
@@ -245,6 +246,14 @@ final class Plugin {
 
 	private function font_resolver(): Font_Resolver {
 		return $this->service( 'font_resolver', fn(): Font_Resolver => new Font_Resolver( $this->settings_repository() ) );
+	}
+
+	private function image_data_resolver(): Image_Data_Resolver {
+		return $this->service( 'image_data_resolver', static fn(): Image_Data_Resolver => new Image_Data_Resolver() );
+	}
+
+	private function meta_tags(): Meta_Tags {
+		return $this->service( 'meta_tags', fn(): Meta_Tags => new Meta_Tags( $this->settings_repository(), $this->image_data_resolver() ) );
 	}
 
 	private function image_generator(): Image_Generator {

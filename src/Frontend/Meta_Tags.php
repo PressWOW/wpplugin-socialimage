@@ -34,8 +34,12 @@ class Meta_Tags {
 		foreach ( self::SEO_IMAGE_FILTERS as $filter ) {
 			add_filter( $filter, array( $this, 'filter_og_image' ), 999 );
 		}
-		add_filter( 'oembed_response_data', array( $this, 'filter_oembed_thumbnail' ), 10, 2 );
+		$this->register_oembed_hooks();
 		add_filter( 'embed_thumbnail_id', array( $this, 'filter_embed_thumbnail_id' ) );
+	}
+
+	public function register_oembed_hooks(): void {
+		add_filter( 'oembed_response_data', array( $this, 'filter_oembed_thumbnail' ), 10, 2 );
 	}
 
 	public function output_meta_tags(): void {
