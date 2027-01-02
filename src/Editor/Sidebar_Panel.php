@@ -43,11 +43,11 @@ class Sidebar_Panel {
 			'exclude_post_types' => array( 'attachment' ),
 		);
 		$fields[] = $base + array(
-			'name'             => __( 'Social Image Headline', 'presswow-socialimage' ),
-			'key'              => '_pwsocimg_headline',
-			'type'             => 'text',
-			'ai'               => true,
-			'ai_template_path' => $this->editor_integration->get_headline_ai_template_path(),
+			'name'           => __( 'Social Image Headline', 'presswow-socialimage' ),
+			'key'            => '_pwsocimg_headline',
+			'type'           => 'text',
+			'ai'             => true,
+			'ai_prompt_file' => $this->editor_integration->get_headline_ai_prompt_file(),
 		);
 		$fields[] = $base + array(
 			'name'     => __( 'Social Image Template', 'presswow-socialimage' ),

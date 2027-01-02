@@ -55,8 +55,8 @@ class Editor_Integration_Service {
 		}
 	}
 
-	public function get_headline_ai_template_path(): string {
-		return '/plugins/presswow-socialimage/prompt-templates/field-image-headline';
+	public function get_headline_ai_prompt_file(): string {
+		return '/plugins/presswow-socialimage/prompt-templates/field-image-headline.md';
 	}
 
 	/** @return array<int, array{id: int, title: string}> */

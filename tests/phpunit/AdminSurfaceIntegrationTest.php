@@ -43,7 +43,7 @@ final class AdminSurfaceIntegrationTest extends PressWOW_SocialImage_Integration
 			wp_dequeue_style( $style );
 			wp_deregister_style( $style );
 		}
-		foreach ( array( 'pwsocimg-regenerate', 'pwsocimg-settings', 'pwsocimg-sidebar-panel', 'pwsocimg-template-editor' ) as $script ) {
+		foreach ( array( 'pwsocimg-regenerate', 'pwsocimg-settings', 'pwsocimg-sidebar-panel', 'pwsocimg-template-editor', 'pwai-gutenberg' ) as $script ) {
 			wp_dequeue_script( $script );
 			wp_deregister_script( $script );
 		}
@@ -160,7 +160,7 @@ final class AdminSurfaceIntegrationTest extends PressWOW_SocialImage_Integration
 		$this->assertStringContainsString( '@font-face', $font_faces );
 		$this->assertStringContainsString( 'Inter-Regular.ttf', $font_faces );
 
-		wp_register_script( 'pwai-gutenberg', false, array(), '1.0.0', true );
+		wp_enqueue_script( 'pwai-gutenberg', 'https://example.com/pwai-gutenberg.js', array(), '1.0.0', true );
 		set_current_screen( 'post' );
 		$screen            = get_current_screen();
 		$screen->post_type = 'post';
@@ -168,11 +168,14 @@ final class AdminSurfaceIntegrationTest extends PressWOW_SocialImage_Integration
 		$this->asset_loader->enqueue_sidebar_assets();
 		$this->assertTrue( wp_script_is( 'pwsocimg-sidebar-panel', 'enqueued' ) );
 		$this->assertTrue( wp_style_is( 'pwsocimg-sidebar-panel', 'enqueued' ) );
+		$this->assertContains( 'pwai-gutenberg', wp_scripts()->registered['pwsocimg-sidebar-panel']->deps );
 		$this->assertContains( 'wp-theme', wp_styles()->registered['pwsocimg-sidebar-panel']->deps );
 		$this->assertSame( 'defer', wp_scripts()->get_data( 'pwsocimg-sidebar-panel', 'strategy' ) );
 		$sidebar_before = implode( "\n", (array) wp_scripts()->get_data( 'pwsocimg-sidebar-panel', 'before' ) );
 		$this->assertStringContainsString( 'window.pwsocimgSidebar =', $sidebar_before );
 		$this->assertStringContainsString( '"postType":"post"', $sidebar_before );
+		$this->assertStringContainsString( '"promptFile":"\/plugins\/presswow-socialimage\/prompt-templates\/field-image-headline.md"', $sidebar_before );
+		$this->assertStringNotContainsString( 'aiTemplatePath', $sidebar_before );
 		$this->assertStringContainsString( '"aiAvailable":true', $sidebar_before );
 		$this->assertStringContainsString( '"autoGenerate":true', $sidebar_before );
 
@@ -180,13 +183,14 @@ final class AdminSurfaceIntegrationTest extends PressWOW_SocialImage_Integration
 		wp_deregister_script( 'pwsocimg-sidebar-panel' );
 		wp_dequeue_style( 'pwsocimg-sidebar-panel' );
 		wp_deregister_style( 'pwsocimg-sidebar-panel' );
+		wp_dequeue_script( 'pwai-gutenberg' );
 
 		// Deactivated post types skip sidebar assets.
 		$screen->post_type = 'page';
 		$this->asset_loader->enqueue_sidebar_assets();
 		$this->assertFalse( wp_script_is( 'pwsocimg-sidebar-panel', 'enqueued' ) );
 
-		// Active manual-only post types receive sidebar assets with autoGenerate disabled.
+		// Active manual-only post types receive sidebar assets with autoGenerate disabled, and non-enqueued AI scripts stay unavailable.
 		update_option(
 			Settings_Page::OPTION_NAME,
 			array(
@@ -196,7 +200,9 @@ final class AdminSurfaceIntegrationTest extends PressWOW_SocialImage_Integration
 		);
 		$this->asset_loader->enqueue_sidebar_assets();
 		$this->assertTrue( wp_script_is( 'pwsocimg-sidebar-panel', 'enqueued' ) );
+		$this->assertNotContains( 'pwai-gutenberg', wp_scripts()->registered['pwsocimg-sidebar-panel']->deps );
 		$manual_before = implode( "\n", (array) wp_scripts()->get_data( 'pwsocimg-sidebar-panel', 'before' ) );
+		$this->assertStringContainsString( '"aiAvailable":false', $manual_before );
 		$this->assertStringContainsString( '"autoGenerate":false', $manual_before );
 	}
 

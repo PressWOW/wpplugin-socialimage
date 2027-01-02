@@ -86,10 +86,23 @@ final class SettingsAndEditorIntegrationTest extends PressWOW_SocialImage_Integr
 		$fields = apply_filters( 'pwbulk_register_fields', array(), 'post' );
 		$this->assertCount( 2, $fields );
 		$this->assertSame( '_pwsocimg_headline', $fields[0]['key'] );
+		$this->assertTrue( $fields[0]['ai'] );
+		$this->assertSame( '/plugins/presswow-socialimage/prompt-templates/field-image-headline.md', $fields[0]['ai_prompt_file'] );
+		$this->assertArrayNotHasKey( 'ai_template_path', $fields[0] );
 		$this->assertSame( '_pwsocimg_template_id', $fields[1]['key'] );
 		$this->assertArrayHasKey( '0', $fields[1]['options'] );
 		$this->assertArrayHasKey( (string) $valid_id, $fields[1]['options'] );
 		$this->assertArrayNotHasKey( (string) $page_only_id, $fields[1]['options'] );
+
+		$prompt_file = PWSOCIMG_PATH . 'prompt-templates/field-image-headline.md';
+		$this->assertFileExists( $prompt_file );
+		$prompt_contents = (string) file_get_contents( $prompt_file );
+		$this->assertStringNotContainsString( 'parent:', $prompt_contents );
+		$this->assertStringNotContainsString( 'temperature:', $prompt_contents );
+		$this->assertStringNotContainsString( '{"value"', $prompt_contents );
+		$this->assertStringContainsString( 'max_tokens:', $prompt_contents );
+		$this->assertStringContainsString( '%post_title%', $prompt_contents );
+		$this->assertStringContainsString( '%post_content%', $prompt_contents );
 
 		$validate = $fields[1]['validate'];
 		$this->assertTrue( $validate( $valid_id, $post_a ) );

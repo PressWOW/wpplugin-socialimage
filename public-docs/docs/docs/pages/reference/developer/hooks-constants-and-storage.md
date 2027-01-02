@@ -243,10 +243,10 @@ add_action(
 
 When PressWOW Bulk Edit is active, PressWOW Social Image hooks `pwbulk_register_fields` (priority `10`, two arguments) for every active post type to register two metadata columns:
 
-- `_pwsocimg_headline` (`type: 'text'`, `ai: true`, `ai_template_path: '/plugins/presswow-socialimage/prompt-templates/field-image-headline'`)
+- `_pwsocimg_headline` (`type: 'text'`, `ai: true`, `ai_prompt_file: '/plugins/presswow-socialimage/prompt-templates/field-image-headline.md'`)
 - `_pwsocimg_template_id` (`type: 'select'`, with `'0'` mapped to **Use default** plus published templates assigned to that post type, validated against allowed templates on save)
 
-When PressWOW AI is active, both the Gutenberg sidebar panel and PressWOW Bulk Edit use the prompt template path `/plugins/presswow-socialimage/prompt-templates/field-image-headline` for generating social image headlines.
+When PressWOW AI is active, both the Gutenberg sidebar panel and PressWOW Bulk Edit use the prompt file `/plugins/presswow-socialimage/prompt-templates/field-image-headline.md` for generating social image headlines.
 
 ## Third-party social and oEmbed filters
 

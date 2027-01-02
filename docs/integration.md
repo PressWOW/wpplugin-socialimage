@@ -90,5 +90,5 @@ Internal post metadata `_pwsocimg_hash` (cache signature) and `_pwsocimg_generat
 
 ## Optional PressWOW Integrations
 
-- PressWOW Bulk Edit: hooks `pwbulk_register_fields` on active post types to expose `_pwsocimg_headline` (`text`) and `_pwsocimg_template_id` (`select`, `0` = Use default; validated against templates assigned to the post type).
-- PressWOW AI: headline generation in Bulk Edit and Gutenberg sidebar (`window.pwai.FieldButton`, optional `pwai-gutenberg` dependency, native JSON booleans `window.pwsocimgSidebar.aiAvailable` and `window.pwsocimgSidebar.autoGenerate`) points to `/plugins/presswow-socialimage/prompt-templates/field-image-headline`.
+- PressWOW Bulk Edit: hooks `pwbulk_register_fields` on active post types to expose `_pwsocimg_headline` (`text`, `ai => true`, `ai_prompt_file`) and `_pwsocimg_template_id` (`select`, `0` = Use default; validated against templates assigned to the post type).
+- PressWOW AI: headline generation in Bulk Edit (`ai_prompt_file`) and Gutenberg sidebar (`window.pwai.FieldButton` `promptFile` prop, optional `pwai-gutenberg` dependency gated on `wp_script_is( 'pwai-gutenberg', 'enqueued' )` and `pwai_is_available()`, native JSON booleans `window.pwsocimgSidebar.aiAvailable` and `window.pwsocimgSidebar.autoGenerate`) points to `/plugins/presswow-socialimage/prompt-templates/field-image-headline.md`.

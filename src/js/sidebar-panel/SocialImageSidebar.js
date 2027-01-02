@@ -20,8 +20,6 @@ import apiFetch from '@wordpress/api-fetch';
 import { iconImage, iconRotateCw } from '../shared/icons';
 import './styles/sidebar.css';
 
-const PwaiFieldButton = window.pwai?.FieldButton || null;
-
 export default function SocialImageSidebar() {
 	const postType = useSelect(
 		( select ) => select( 'core/editor' ).getCurrentPostType(),
@@ -34,6 +32,7 @@ export default function SocialImageSidebar() {
 
 function SocialImageSidebarPanel( { postType } ) {
 	const sidebar = window.pwsocimgSidebar || {};
+	const PwaiFieldButton = window.pwai?.FieldButton || null;
 	const { postId, hasFeaturedImage } = useSelect( ( select ) => {
 		const editor = select( 'core/editor' );
 		return {
@@ -178,7 +177,7 @@ function SocialImageSidebarPanel( { postType } ) {
 							<div className="pwsocimg-sidebar__ai-button">
 								<PwaiFieldButton
 									postId={ postId }
-									templatePath={ sidebar.aiTemplatePath }
+									promptFile={ sidebar.promptFile }
 									onGenerated={ ( v ) =>
 										updateMeta( '_pwsocimg_headline', v )
 									}

@@ -92,8 +92,11 @@ class Asset_Loader {
 			return;
 		}
 
-		$ai_registered = wp_script_is( 'pwai-gutenberg', 'registered' );
-		if ( ! $this->enqueue_built_bundle( 'pwsocimg-sidebar-panel', 'sidebar-panel', $ai_registered ? array( 'pwai-gutenberg' ) : array() ) ) {
+		$ai_available = wp_script_is( 'pwai-gutenberg', 'enqueued' );
+		if ( $ai_available && function_exists( 'pwai_is_available' ) ) {
+			$ai_available = (bool) pwai_is_available();
+		}
+		if ( ! $this->enqueue_built_bundle( 'pwsocimg-sidebar-panel', 'sidebar-panel', $ai_available ? array( 'pwai-gutenberg' ) : array() ) ) {
 			return;
 		}
 
@@ -103,8 +106,8 @@ class Asset_Loader {
 			array(
 				'postType'          => $screen->post_type,
 				'defaultTemplateId' => $this->settings->default_template( $screen->post_type ),
-				'aiTemplatePath'    => $this->editor_integration->get_headline_ai_template_path(),
-				'aiAvailable'       => $ai_registered || wp_script_is( 'pwai-gutenberg', 'enqueued' ),
+				'promptFile'        => $this->editor_integration->get_headline_ai_prompt_file(),
+				'aiAvailable'       => $ai_available,
 				'autoGenerate'      => $this->settings->is_auto_generate_enabled( $screen->post_type ),
 			)
 		);
